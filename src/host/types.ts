@@ -291,14 +291,6 @@ export interface HostServices {
       result: { isError: boolean; error?: { message?: unknown; info?: { code?: unknown } } },
     ) => void,
   ): void;
-  on(
-    event: 'system-prompt/assemble',
-    listener: (
-      assembly: { tools?: readonly { name?: unknown }[] },
-      context: { agent?: { id?: unknown } },
-      next: () => Promise<{ tools?: readonly { name?: unknown }[] }>,
-    ) => Promise<{ tools?: readonly { name?: unknown }[] }>,
-  ): void;
   effect(factory: () => (() => void) | void, label?: string): void;
   inject?(dependencies: string[], callback: () => void): unknown;
 }

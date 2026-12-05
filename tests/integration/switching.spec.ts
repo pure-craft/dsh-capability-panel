@@ -553,9 +553,7 @@ describe('idempotence and remaining service failures', () => {
 });
 
 describe('a preset-level tool, absent from the global registry', () => {
-  it('is masked through state alone, without a registry restrict', async () => {
-    // Only global names can be restricted at the registry; a preset-layer tool
-    // is masked by the waterfall and the guard reading the live map instead.
+  it('is guarded through state without a registry restriction', async () => {
     const { route, rec } = bootHost();
     const { status } = await post(route.handler, { kind: 'system-tool', name: 'preset_only', enabled: false });
 

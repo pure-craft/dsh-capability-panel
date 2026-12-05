@@ -35,6 +35,21 @@ describe('normalizeToolkitSettings', () => {
   // `describe()` projects only fields that exist in the stored value; a section
   // written before a key existed, or absent entirely, must still read as the
   // three empty maps the schema's defaults promise.
+  it('unwraps live Config references before passing fields to settings.replace', () => {
+    const session = { skills: {}, mcpServers: {}, mcpTools: {}, systemTools: { bash: false } };
+    expect(normalizeToolkitSettings({
+      presets: { get: () => ({ alpha: ['bash'] }) },
+      presetSkills: { get: () => ({ alpha: ['search'] }) },
+      sessions: { get: () => ({ s1: session }) },
+      insightsEntry: { get: () => false },
+    })).toEqual({
+      presets: { alpha: ['bash'] },
+      presetSkills: { alpha: ['search'] },
+      sessions: { s1: session },
+      insightsEntry: false,
+    });
+  });
+
   it('fills every absent map so readers never guard', () => {
     expect(normalizeToolkitSettings({ insightsEntry: false }).insightsEntry).toBe(false);
     expect(normalizeToolkitSettings({ insightsEntry: 'invalid' }).insightsEntry).toBeUndefined();

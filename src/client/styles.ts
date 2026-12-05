@@ -41,7 +41,20 @@ export const PANEL_CSS = [
   '.ci-filter:focus{border-color:var(--dsw-alias-state-business-primary,#4176e6)}',
   '.ci-filter:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:0}',
   '.ci-filter::placeholder{color:var(--dsw-alias-label-tertiary,#81858c)}',
-  '.ci-panel{transform-origin:var(--transform-origin);transition:opacity .14s var(--ds-ease-in-out,ease),transform .14s var(--ds-ease-in-out,ease)}',
+  // The panel is capped to the visual viewport, not a fixed 480px: on a phone
+  // a 480px popup pushed the switch column off screen entirely, so the toggles
+  // could not be tapped at all. min() keeps the desktop width and shrinks only
+  // when the viewport is narrower.
+  '.ci-panel{width:min(480px,calc(100vw - 16px));max-height:min(60vh,var(--available-height,60vh));transform-origin:var(--transform-origin);transition:opacity .14s var(--ds-ease-in-out,ease),transform .14s var(--ds-ease-in-out,ease)}',
+  '.ci-switch-cell{display:inline-grid;place-items:center;flex:none}',
+  // Phone layout: near-full width, taller rows (44px is the touch minimum),
+  // and a scroll region bounded by the real visible height so the pinned
+  // footer never ends up below the fold. Declared after the base rules so
+  // these win at equal specificity.
+  '@media (max-width:520px){.ci-panel{width:calc(100vw - 12px);max-height:min(72dvh,var(--available-height,72dvh));padding:8px 10px}',
+  '.ci-row-head{min-height:44px;padding:8px 6px;margin:0 -6px}',
+  '.ci-switch-cell{min-width:44px;min-height:44px;margin:-10px 0}',
+  '.ci-tab{height:32px}}',
   '.ci-panel[data-starting-style],.ci-panel[data-ending-style]{opacity:0;transform:scale(.96) translateY(4px)}',
   '.ci-collapse{height:var(--collapsible-panel-height);transition:height .14s var(--ds-ease-in-out,ease);overflow:hidden}',
   '.ci-collapse[data-starting-style],.ci-collapse[data-ending-style]{height:0}',

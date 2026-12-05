@@ -1,16 +1,12 @@
 /**
- * The three execution points where a mask actually takes effect: the
- * system-prompt waterfall (the model never sees a masked tool), the tool guard
- * (a masked tool is denied even if the model asks anyway), and the result
- * listener (a denial is counted). A mask that only shows in the panel would
- * be a lie, so these are asserted against the real callbacks `apply()`
- * registers rather than through the HTTP surface alone.
+ * The tool guard denies a masked tool even if the model asks anyway, and the
+ * result listener counts that denial. Model-visible schemas are filtered by
+ * the tools registry restriction, not the system-prompt waterfall.
  */
 import { describe, expect, it } from 'vitest';
 import { apply } from '../../src/index.js';
 
 type Handler = (req: unknown, res: unknown) => Promise<void> | void;
-type Waterfall = (assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<unknown>;
 type Guard = (execution: unknown) => string | undefined;
 type ResultListener = (execution: unknown, result: unknown) => void;
 
@@ -79,7 +75,6 @@ function bootHost(options: { schemas?: { name: string; description: string }[]; 
   if (route === undefined) throw new Error('route was never registered');
   return {
     route,
-    waterfall: listeners['system-prompt/assemble'] as Waterfall,
     onResult: listeners['tools/result'] as ResultListener,
     getGuard: () => guard,
     toolService,
@@ -127,43 +122,6 @@ async function readStatsBody(handler: Handler): Promise<{ blocked: Record<string
   await handler(req, { writeHead() {}, end(chunk?: string) { body = chunk ?? ''; } });
   return JSON.parse(body) as { blocked: Record<string, number> };
 }
-
-describe('the system-prompt waterfall hides a masked tool', () => {
-  it('removes exactly the masked tool from the assembled list', async () => {
-    const host = bootHost();
-    await disable(host.route.handler, 'system-tool', 'bash');
-
-    const assembled = { tools: [{ name: 'bash' }, { name: 'read' }] };
-    const result = (await host.waterfall({}, { agent: { id: 's1' } }, () =>
-      Promise.resolve(assembled))) as { tools: { name: string }[] };
-
-    expect(result.tools.map((tool) => tool.name)).toEqual(['read']);
-  });
-
-  it('leaves the assembly untouched for a session with no masks', async () => {
-    const host = bootHost();
-    const assembled = { tools: [{ name: 'bash' }] };
-    const result = await host.waterfall({}, { agent: { id: 'other' } }, () => Promise.resolve(assembled));
-
-    expect(result).toBe(assembled);
-  });
-
-  it('leaves the assembly untouched when no agent is attached', async () => {
-    const host = bootHost();
-    const assembled = { tools: [{ name: 'bash' }] };
-
-    expect(await host.waterfall({}, {}, () => Promise.resolve(assembled))).toBe(assembled);
-    expect(await host.waterfall({}, { agent: { id: 42 } }, () => Promise.resolve(assembled))).toBe(assembled);
-  });
-
-  it('leaves an assembly that carries no tools at all', async () => {
-    const host = bootHost();
-    await disable(host.route.handler, 'system-tool', 'bash');
-    const assembled = { tools: undefined };
-
-    expect(await host.waterfall({}, { agent: { id: 's1' } }, () => Promise.resolve(assembled))).toBe(assembled);
-  });
-});
 
 describe('the guard denies a masked tool that is called anyway', () => {
   it('registers the guard lazily when tools appear after startup', async () => {

@@ -951,9 +951,12 @@ describe('session overrides restored onto a fresh agent', () => {
     // replayed the stored "off". The live action is newer than the record,
     // and restore must not silently diverge memory from what the panel shows.
     await fx.capabilities.set('session-1', 'skill', 'writing', true);
+    const registeredBefore = fx.registeredSkills.length;
     await fx.emitCreated();
 
-    expect(fx.registeredSkills).toEqual([]);
+    // Mount already applied the stored "off" to this live agent; creation must
+    // not re-register it over the user's newer live enable.
+    expect(fx.registeredSkills.length).toBe(registeredBefore);
     expect(fx.capabilities.state('session-1')?.skills.size ?? 0).toBe(0);
   });
 
@@ -981,11 +984,35 @@ describe('session overrides restored onto a fresh agent', () => {
     });
     await fx.emitCreated();
     await fx.emitCreated({ ...fx.agent, id: 'session-2' });
-    expect(fx.overridesFor).toHaveBeenNthCalledWith(1, 'session-1');
-    expect(fx.overridesFor).toHaveBeenNthCalledWith(2, 'session-2');
+    // The mount pass reads the live agent's record first; the restores that
+    // follow stay keyed by their own session id.
+    const readSessions = fx.overridesFor.mock.calls.map(([id]) => id);
+    expect(readSessions).toContain('session-1');
+    expect(readSessions.at(-1)).toBe('session-2');
     expect([...fx.capabilities.state('session-1')!.skills.keys()]).toEqual(['writing']);
     expect(fx.capabilities.state('session-1')!.systemTools.size).toBe(0);
     expect([...fx.capabilities.state('session-2')!.systemTools.keys()]).toEqual(['bash']);
     expect(fx.capabilities.state('session-2')!.skills.size).toBe(0);
+  });
+});
+
+describe('stored positions on a live agent at mount', () => {
+  // A plugin reload empties the in-memory state while sessions stay live, so
+  // `agent/created` never fires for them again. Without a mount pass their
+  // skills came back only after a full restart.
+  it('re-applies the live session record when the plugin mounts', async () => {
+    const fx = fixture({
+      overrides: { skills: { writing: false }, mcpServers: {}, mcpTools: {}, systemTools: { bash: false } },
+    });
+    // The mount pass runs through the per-session mutation queue, so its
+    // masks land after the queued restore settles.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([...fx.capabilities.state('session-1')!.skills.keys()]).toEqual(['writing']);
+    expect([...fx.capabilities.state('session-1')!.systemTools.keys()]).toEqual(['bash']);
+  });
+
+  it('skips agents whose session has no stored record', () => {
+    const fx = fixture();
+    expect(fx.capabilities.state('session-1')).toBeUndefined();
   });
 });

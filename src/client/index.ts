@@ -502,16 +502,23 @@ export function apply(ctx: SlotContext): void {
 
       // Base UI Switch renders the button with role/aria-checked wired; we
       // keep the track sizing and token colors.
+      // The host capsule is 36×20 — fine with a mouse, too small to hit
+      // reliably with a thumb. `.ci-switch-cell` gives it a 44px touch box on
+      // phones without changing how the control itself looks.
       const switchControl = (kind: 'skill' | 'mcp-server' | 'mcp-tool' | 'system-tool', name: string, enabled: boolean) =>
-        capabilitySwitch({
-          checked: enabled,
-          disabled: sessionId === null,
-          busy: snap.loading,
-          label: t(enabled ? 'action.disable' : 'action.enable', { name }),
-          onCheckedChange: (checked) => {
-            if (sessionId !== null) void setCapability(sessionId, kind, name, checked);
-          },
-        });
+        h(
+          'span',
+          { className: 'ci-switch-cell' },
+          capabilitySwitch({
+            checked: enabled,
+            disabled: sessionId === null,
+            busy: snap.loading,
+            label: t(enabled ? 'action.disable' : 'action.enable', { name }),
+            onCheckedChange: (checked) => {
+              if (sessionId !== null) void setCapability(sessionId, kind, name, checked);
+            },
+          }),
+        );
 
       const groupLabel = (text: string, first: boolean) =>
         h(
@@ -972,8 +979,10 @@ export function apply(ctx: SlotContext): void {
                 'aria-label': t('panel.aria'),
                 style: {
                   boxSizing: 'border-box',
-                  width: '480px',
-                  maxHeight: 'min(60vh, var(--available-height, 60vh))',
+                  // Width and max height live in `.ci-panel` (styles.ts) so the
+                  // phone media query can shrink them; an inline value would
+                  // always win over that rule and keep the panel wider than a
+                  // phone screen.
                   // The host's pinned-footer model (its Menu primitive): the
                   // popup is a flex column, content scrolls inside the middle
                   // viewport, and the footer is a flex:none row below it so it
