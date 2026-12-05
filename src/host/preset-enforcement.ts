@@ -1,7 +1,7 @@
 import type { CapabilityController } from './capabilities.js';
 import type { PresetToolController } from './preset-tools.js';
 import type { SessionOverrideStore } from './session-overrides.js';
-import type { AgentCreatedPayload, HostServices } from './types.js';
+import type { AgentCreatedPayload, AgentLike, HostServices } from './types.js';
 
 /**
  * Applies stored capability positions to freshly created agents, in two
@@ -14,8 +14,8 @@ import type { AgentCreatedPayload, HostServices } from './types.js';
  * This is deliberately NOT part of the HTTP controller: the listener has no
  * request, and living next to one is how it grew a settings schema, a write
  * queue, and two event subscriptions in a single file. Here it owns exactly
- * one job -- at agent/created, read both stored layers and seed them into the
- * session's capability state.
+ * one job -- for newly created agents and agents still live when the plugin
+ * reloads, read both stored layers and seed them into session capability state.
  *
  * Seeding into the session state (rather than registering private masks) is
  * the point: the session panel's enable path disposes whatever the state
@@ -38,19 +38,24 @@ export function registerPresetEnforcement(
    * asynchronous body reports through the returned promise. Applying a stored
    * preference is never worth costing the user their session.
    */
+  /** Read both stored layers and seed them onto one session's capability state. */
+  const applyStoredPositions = (agent: AgentLike): Promise<void> | undefined => {
+    if (typeof agent.id !== 'string') return undefined;
+    const sessionId = agent.id;
+    const presetId = ctx.get('agentPresets', false)?.composedPreset(agent.ctx);
+    const defaults = presetId === undefined ? undefined : presetTools.defaultsFor(presetId);
+    const hasDefaults = defaults !== undefined && (defaults.tools.length > 0 || defaults.skills.length > 0);
+    const overrides = sessionOverrides.overridesFor(sessionId);
+    if (!hasDefaults && overrides === undefined) return undefined;
+    return (async () => {
+      if (hasDefaults && defaults !== undefined) await capabilities.seed(sessionId, defaults);
+      if (overrides !== undefined) await capabilities.restore(sessionId, overrides);
+    })();
+  };
+
   ctx.on('agent/created', ({ agent }: AgentCreatedPayload) => {
     try {
-      if (typeof agent.id !== 'string') return undefined;
-      const sessionId = agent.id;
-      const presetId = ctx.get('agentPresets', false)?.composedPreset(agent.ctx);
-      const defaults = presetId === undefined ? undefined : presetTools.defaultsFor(presetId);
-      const hasDefaults = defaults !== undefined && (defaults.tools.length > 0 || defaults.skills.length > 0);
-      const overrides = sessionOverrides.overridesFor(sessionId);
-      if (!hasDefaults && overrides === undefined) return undefined;
-      return (async () => {
-        if (hasDefaults && defaults !== undefined) await capabilities.seed(sessionId, defaults);
-        if (overrides !== undefined) await capabilities.restore(sessionId, overrides);
-      })();
+      return applyStoredPositions(agent);
     } catch {
       // A settings section that cannot be read, or a service that is not there
       // yet, leaves the agent exactly as its preset composed it; the panel
@@ -58,6 +63,33 @@ export function registerPresetEnforcement(
       return undefined;
     }
   });
+
+  /**
+   * A plugin reload empties the in-memory mask state while the agents it was
+   * masking stay live: their sessions never emit `agent/created` again, so
+   * stored positions would come back only after a restart. Re-apply them once
+   * at mount. The tool-only `tools/change` sweep cannot cover this — it
+   * deliberately skips skills, which have no late registration to react to.
+   */
+  ctx.effect(() => {
+    try {
+      const agents = ctx.get('agents', false);
+      if (agents === undefined || typeof agents.list !== 'function') return undefined;
+      for (const agent of agents.list()) {
+        try {
+          const applied = applyStoredPositions(agent);
+          // Restore is best-effort; handle rejections immediately rather than
+          // waiting until disposal, so one failed restore is never unhandled.
+          if (applied !== undefined) void applied.catch(() => {});
+        } catch {
+          // One unreadable session keeps its current masks; the rest proceed.
+        }
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  }, 'capability-panel: restore live agents on mount');
 
   /**
    * A preset switch lands AFTER creation (the session header records the

@@ -98,14 +98,6 @@ export function createCapabilityController(
     return names;
   };
 
-  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
-    const assembled = await next();
-    const sessionId = typeof context.agent?.id === 'string' ? context.agent.id : null;
-    const state = sessionId === null ? undefined : states.get(sessionId);
-    if (state === undefined || state.systemTools.size === 0 || assembled.tools === undefined) return assembled;
-    return { ...assembled, tools: assembled.tools.filter((tool) => !state.systemTools.has(String(tool.name))) };
-  });
-
   let guardRegistered = false;
   const ensureGuard = (): void => {
     if (guardRegistered) return;
@@ -277,6 +269,9 @@ export function createCapabilityController(
       throw new HttpError(404, `${system ? 'system tool' : 'MCP tool'} "${name}" is not available in this session`);
     }
     if (system) ensureGuard();
+    // Stock DSH only restricts inherited tools. Agent-owned registrations
+    // cannot be removed from model-visible schemas by a plugin; keep the
+    // execution guard and disabled note until the Host exposes that API.
     map.set(name, globalNames.has(name) ? tools.restrict({ deny: [name] }) : () => {});
     ensurePromptNote(agent, state);
   };

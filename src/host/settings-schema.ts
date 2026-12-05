@@ -86,11 +86,23 @@ export const ToolkitSettingsSchemaShape: unknown = z.object({
 
 /** Fill in the schema defaults, so no reader has to guard three maps. */
 export function normalizeToolkitSettings(value: unknown): ToolkitSettings {
+  // Schemastery wraps volatile Config fields in { get, set } references. The
+  // settings writer needs their plain values, not the function-bearing wrapper.
+  const read = (field: unknown): unknown => {
+    if (field !== null && typeof field === 'object' && 'get' in field && typeof field.get === 'function') {
+      return (field as { get(): unknown }).get();
+    }
+    return field;
+  };
   const section = (value ?? {}) as Partial<ToolkitSettings>;
+  const presets = read(section.presets) as ToolkitSettings['presets'] | undefined;
+  const presetSkills = read(section.presetSkills) as ToolkitSettings['presetSkills'] | undefined;
+  const sessions = read(section.sessions) as ToolkitSettings['sessions'] | undefined;
+  const insightsEntry = read(section.insightsEntry);
   return {
-    presets: section.presets ?? {},
-    presetSkills: section.presetSkills ?? {},
-    sessions: section.sessions ?? {},
-    ...(typeof section.insightsEntry === 'boolean' ? { insightsEntry: section.insightsEntry } : {}),
+    presets: presets ?? {},
+    presetSkills: presetSkills ?? {},
+    sessions: sessions ?? {},
+    ...(typeof insightsEntry === 'boolean' ? { insightsEntry } : {}),
   };
 }

@@ -8,6 +8,15 @@ describe('panel theme contract', () => {
     }
   });
 
+  // A fixed 480px popup is wider than a phone screen, which pushed the switch
+  // column outside the viewport and made every toggle unreachable.
+  it('caps the panel to the viewport and enlarges phone touch targets', () => {
+    expect(PANEL_CSS).toContain('.ci-panel{width:min(480px,calc(100vw - 16px))');
+    expect(PANEL_CSS).toContain('@media (max-width:520px){.ci-panel{width:calc(100vw - 12px)');
+    expect(PANEL_CSS).toContain('.ci-switch-cell{min-width:44px;min-height:44px');
+    expect(PANEL_CSS).toContain('.ci-row-head{min-height:44px');
+  });
+
   it('includes focus and reduced-motion selectors as a static stylesheet smoke check', () => {
     expect(PANEL_CSS).toContain('.ci-trigger:focus-visible');
     expect(PANEL_CSS).toContain('.ci-filter:focus-visible');
