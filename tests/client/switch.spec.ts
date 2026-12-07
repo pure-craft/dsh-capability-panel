@@ -6,6 +6,7 @@
  * regression on either generation is caught here.
  */
 import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 // The real primitives package imports CSS and cannot execute under Node. The
@@ -42,7 +43,10 @@ describe('capabilitySwitch on a 0.1.7+ host (design-system Switch)', () => {
     expect(element.props['checked']).toBe(true);
     expect(element.props['label']).toBe('Disable bash');
     expect(element.props['disabled']).toBe(false);
-    expect(element.props['onChange']).toBe(base.onCheckedChange);
+    const changed = vi.fn();
+    const control = root(capabilitySwitch({ ...base, onCheckedChange: changed }));
+    (control.props['onChange'] as (checked: boolean) => void)(false);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(false);
     expect((element as unknown as { type: unknown }).type).toBe(HostSwitch);
   });
 
@@ -62,6 +66,70 @@ describe('capabilitySwitch on a 0.1.7+ host (design-system Switch)', () => {
     expect(wrapper.props['className']).toBe('ci-switch-sm');
     const children = wrapper.props['children'] as React.ReactElement;
     expect((children as unknown as { type: unknown }).type).toBe(HostSwitch);
+  });
+});
+
+// Node has no layout/hit-testing engine. Render the real Base UI fallback and
+// a host-contract button to pin the single-control semantics; dispatch the
+// exposed change callbacks below to test writes, not just CSS text. Actual
+// pointer coordinates on the ::after area still require browser verification.
+describe.each(['host', 'fallback'] as const)('main-row %s switch target', (generation) => {
+  const callbackKey = generation === 'host' ? 'onChange' : 'onCheckedChange';
+
+  const selectGeneration = () => {
+    mockState.switchImpl = generation === 'host'
+      ? (props: { checked: boolean; disabled: boolean; label: string; className: string }) =>
+          React.createElement('button', {
+            type: 'button', role: 'switch', 'aria-checked': props.checked,
+            'aria-label': props.label, disabled: props.disabled, className: props.className,
+          })
+      : undefined;
+  };
+
+  it('puts the target on the single accessible control, not an interactive wrapper or label', () => {
+    selectGeneration();
+    const markup = renderToStaticMarkup(capabilitySwitch({ ...base, touchTarget: true }));
+    expect(markup.match(/role="switch"/g)).toHaveLength(1);
+    expect(markup.match(/<button\b/g)).toHaveLength(1);
+    expect(markup).toMatch(/<button\b[^>]*class="[^"]*\bci-switch-target\b/);
+    expect(markup).toContain('aria-label="Disable bash"');
+    expect(markup).not.toMatch(/<button\b[^>]*>[\s\S]*<input\b[\s\S]*<\/button>/);
+    expect(markup).not.toContain('<label');
+    expect(markup).not.toContain('ci-switch-cell');
+  });
+
+  it.each([false, true])('keeps the target opt-in with small=%s', (small) => {
+    selectGeneration();
+    const regular = renderToStaticMarkup(capabilitySwitch({ ...base, small }));
+    expect(regular).not.toContain('ci-switch-target');
+    const target = renderToStaticMarkup(capabilitySwitch({ ...base, small, touchTarget: true }));
+    expect(target).toContain('ci-switch-target');
+  });
+
+  it.each([true, false])('reports one requested transition from checked=%s', (checked) => {
+    selectGeneration();
+    const changed = vi.fn();
+    const control = root(capabilitySwitch({ ...base, checked, touchTarget: true, onCheckedChange: changed }));
+    (control.props[callbackKey] as (next: boolean) => void)(!checked);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(!checked);
+    // No additional click/key handlers or label forwarding to fire it again.
+    expect(control.props['onClick']).toBeUndefined();
+    expect(control.props['onKeyDown']).toBeUndefined();
+  });
+
+  it.each([
+    { disabled: true, busy: false },
+    { disabled: false, busy: true },
+    { disabled: true, busy: true },
+  ])('refuses writes when inert (%j), even if a primitive calls back', (patch) => {
+    selectGeneration();
+    const changed = vi.fn();
+    const control = root(capabilitySwitch({ ...base, ...patch, touchTarget: true, onCheckedChange: changed }));
+    expect(control.props['disabled']).toBe(true);
+    (control.props[callbackKey] as (next: boolean) => void)(false);
+    expect(changed).not.toHaveBeenCalled();
+    const markup = renderToStaticMarkup(capabilitySwitch({ ...base, ...patch, touchTarget: true }));
+    expect(markup).toContain('disabled=""');
   });
 });
 

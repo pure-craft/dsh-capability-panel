@@ -30,7 +30,7 @@ export interface CapabilityController {
    * is what lets a session switch a preset default back on: the enable path
    * disposes the entry whichever layer put it there. Seeding never throws --
    * a default that can no longer apply is dropped, not escalated -- and never
-   * overwrites a mask already in place.
+   * overwrites a mask already in place. Calls after teardown reject with 503.
    */
   seed(sessionId: string, defaults: PresetDefaults): Promise<void>;
   /**
@@ -40,7 +40,7 @@ export interface CapabilityController {
    * user's last word wins — including an explicit re-enable of a preset
    * default. Never throws and never writes stats: a position that can no
    * longer apply (skill uninstalled, MCP server gone) is dropped, and no
-   * toggle actually happened here.
+   * toggle actually happened here. Calls after teardown reject with 503.
    */
   restore(sessionId: string, overrides: SessionOverrideState): Promise<void>;
   /**
@@ -79,6 +79,18 @@ export function createCapabilityController(
   appendStats: (record: StatsRecord) => void,
   blockedCounts: Record<string, number>,
 ): CapabilityController {
+  // Every queued mutation and suspended read belongs to this mount only.
+  const lifetime = new AbortController();
+  const assertLive = (): void => {
+    if (lifetime.signal.aborted) throw new HttpError(503, 'capability controller is disposed');
+  };
+  const own = (dispose: () => void): (() => void) => {
+    if (lifetime.signal.aborted) {
+      dispose();
+      assertLive();
+    }
+    return dispose;
+  };
   const states = new Map<string, SessionCapabilityState>();
   const stateFor = (sessionId: string): SessionCapabilityState => {
     let state = states.get(sessionId);
@@ -138,11 +150,11 @@ export function createCapabilityController(
     if (state.noteDispose !== undefined) return;
     const systemPrompt = agent.ctx?.get('systemPrompt') as ScopedSystemPrompt | undefined;
     if (systemPrompt === undefined) return;
-    state.noteDispose = systemPrompt.context({
+    state.noteDispose = own(systemPrompt.context({
       name: 'capability-panel:disabled-capabilities',
       order: 900,
       text: () => renderDisabledNote(state),
-    });
+    }));
   };
 
   const getAgentTools = (sessionId: string): { agent: AgentLike; tools: ScopedToolsRegistry } => {
@@ -171,10 +183,11 @@ export function createCapabilityController(
     if (skills === undefined) throw new HttpError(503, 'skills service unavailable');
     const cwd = agent.session?.header?.cwd;
     const original = await skills.get(name, { ...(cwd === undefined ? {} : { cwd }), scope: agent });
+    assertLive();
     if (original === undefined || typeof original.name !== 'string' || typeof original.description !== 'string' || typeof original.content !== 'string') {
       throw new HttpError(404, `skill "${name}" is not available in this session`);
     }
-    state.skills.set(name, scopedSkills.register({
+    state.skills.set(name, own(scopedSkills.register({
       name: original.name,
       description: original.description,
       content: original.content,
@@ -190,7 +203,7 @@ export function createCapabilityController(
       // the point of keeping it in the list at all.
       ...(typeof original.path === 'string' ? { path: original.path } : {}),
       invocation: { modelInvocable: false, userInvocable: true },
-    }));
+    })));
     ensurePromptNote(agent, state);
   };
 
@@ -226,7 +239,7 @@ export function createCapabilityController(
     if (names.length === 0) throw new HttpError(404, `MCP server "${server}" exposes no tools`);
     // Install the expanded mask before retiring the old one: no permission gap,
     // and an unchanged roster emits no registry events on the trailing sweep.
-    const dispose = tools.restrict({ deny: names });
+    const dispose = own(tools.restrict({ deny: names }));
     state.mcpServers.set(server, { dispose, names });
     existing?.dispose();
     ensurePromptNote(agent, state);
@@ -272,11 +285,13 @@ export function createCapabilityController(
     // Stock DSH only restricts inherited tools. Agent-owned registrations
     // cannot be removed from model-visible schemas by a plugin; keep the
     // execution guard and disabled note until the Host exposes that API.
-    map.set(name, globalNames.has(name) ? tools.restrict({ deny: [name] }) : () => {});
+    map.set(name, globalNames.has(name) ? own(tools.restrict({ deny: [name] })) : () => {});
     ensurePromptNote(agent, state);
   };
 
   ctx.effect(() => () => {
+    lifetime.abort();
+    mutationQueues.clear();
     for (const state of states.values()) {
       for (const dispose of state.skills.values()) dispose();
       for (const mask of state.mcpServers.values()) mask.dispose();
@@ -319,7 +334,7 @@ export function createCapabilityController(
         if (name === RESERVED_TOOL || state?.systemTools.has(name) === true) continue;
         // A default for a tool this agent cannot see is simply not applied.
         if (!scopedNames.has(name)) continue;
-        ensureState().systemTools.set(name, scopedTools.restrict({ deny: [name] }));
+        ensureState().systemTools.set(name, own(scopedTools.restrict({ deny: [name] })));
         ensureGuard();
         maskedAny = true;
       }
@@ -346,7 +361,7 @@ export function createCapabilityController(
           // Promote any per-tool masks an earlier partial application left
           // (e.g. the server was mid-startup at seed time) into the
           // server-level entry — one owner per server, no double bookkeeping.
-          const dispose = scopedTools.restrict({ deny: fullNames });
+          const dispose = own(scopedTools.restrict({ deny: fullNames }));
           st.mcpServers.set(group.server, { dispose, names: fullNames });
           for (const [name, disposeTool] of [...st.mcpTools]) {
             if (name.startsWith(prefix)) {
@@ -361,7 +376,7 @@ export function createCapabilityController(
         for (const tool of group.tools) {
           const name = `mcp__${group.server}__${tool}`;
           if (state?.mcpTools.has(name) === true) continue;
-          ensureState().mcpTools.set(name, scopedTools.restrict({ deny: [name] }));
+          ensureState().mcpTools.set(name, own(scopedTools.restrict({ deny: [name] })));
           maskedAny = true;
         }
       }
@@ -375,14 +390,18 @@ export function createCapabilityController(
       // Read every original concurrently: each get is an I/O read, and the
       // session is already live while its masks go in, so serial reads would
       // widen a window that serves nobody.
-      const disposers = await Promise.all(defaults.skills.map(async (name) => {
+      await Promise.all(defaults.skills.map(async (name) => {
         if (state?.skills.has(name) === true) return undefined;
         try {
           const original = await skillsService.get(name, lookup);
+          assertLive();
+          // Duplicate defaults can finish concurrently; only the first read
+          // owns a shadow, and no registration may be silently overwritten.
+          if (state?.skills.has(name) === true) return undefined;
           if (original === undefined) return undefined;
           if (typeof original.name !== 'string' || typeof original.description !== 'string') return undefined;
           if (typeof original.content !== 'string') return undefined;
-          return scopedSkills.register({
+          const dispose = own(scopedSkills.register({
             name: original.name,
             description: original.description,
             content: original.content,
@@ -394,20 +413,17 @@ export function createCapabilityController(
             ...(original.resourceBase === undefined ? {} : { resourceBase: original.resourceBase }),
             ...(typeof original.path === 'string' ? { path: original.path } : {}),
             invocation: { modelInvocable: false, userInvocable: true },
-          });
+          }));
+          // Own each registration immediately: a sibling read may still be
+          // pending when teardown runs. Never leave its disposer in Promise.all.
+          ensureState().skills.set(name, dispose);
+          maskedAny = true;
         } catch {
           // Unreadable or already shadowed; the skill stays as composed.
           return undefined;
         }
       }));
-      for (let i = 0; i < disposers.length; i += 1) {
-        const dispose = disposers[i];
-        const name = defaults.skills[i];
-        if (dispose !== undefined && name !== undefined && state?.skills.has(name) !== true) {
-          ensureState().skills.set(name, dispose);
-          maskedAny = true;
-        }
-      }
+      assertLive();
     }
 
     // The model should KNOW these are off rather than discover it call by
@@ -424,7 +440,11 @@ export function createCapabilityController(
   // stays parallel.
   const mutationQueues = new Map<string, Promise<unknown>>();
   const enqueue = <T>(sessionId: string, op: () => Promise<T>): Promise<T> => {
-    const next = (mutationQueues.get(sessionId) ?? Promise.resolve()).then(op, op);
+    const run = (): Promise<T> => {
+      assertLive();
+      return op();
+    };
+    const next = (mutationQueues.get(sessionId) ?? Promise.resolve()).then(run);
     // The stored link never rejects: a failed mutation must not jam the queue.
     mutationQueues.set(sessionId, next.then(() => undefined, () => undefined));
     return next;
@@ -439,6 +459,7 @@ export function createCapabilityController(
     ];
     for (const [kind, positions] of groups) {
       for (const [name, enabled] of Object.entries(positions)) {
+        assertLive();
         // A panel toggle landing mid-restore (restore awaits skill I/O per
         // entry) is newer than the record on disk; re-applying the stored
         // position would silently diverge memory from it.
@@ -460,6 +481,7 @@ export function createCapabilityController(
         }
       }
     }
+    assertLive();
     // Positions that all dropped (or all re-enabled neutral) must not leave
     // an empty state entry behind: "no state" is the panel's "nothing is
     // off" signal, and stale entries would only ever accumulate.
@@ -503,6 +525,7 @@ export function createCapabilityController(
       // Inside the queue: call the impls directly — enqueuing here would
       // deadlock the session's own queue.
       if (defaults.tools.length > 0 || defaults.skills.length > 0) await seed(sessionId, defaults);
+      assertLive();
       if (overrides !== undefined) await restoreImpl(sessionId, overrides);
     }),
     /**
@@ -538,6 +561,7 @@ export function createCapabilityController(
         return overrides?.mcpServers[server] !== true && overrides?.mcpTools[name] !== true;
       });
       if (tools.length > 0) await seed(sessionId, { tools, skills: [] }, false);
+      assertLive();
       if (overrides !== undefined) {
         // Enables were applied on creation/reseed (or by set). Replaying a
         // server enable here would remove a standing per-tool override before
@@ -556,6 +580,7 @@ export function createCapabilityController(
       if (kind === 'skill') await setSkill(sessionId, name, enabled);
       else if (kind === 'mcp-server') setServer(sessionId, name, enabled);
       else setTool(sessionId, name, enabled, kind === 'system-tool');
+      assertLive();
       const state = stateFor(sessionId);
       if (kind === 'mcp-server') {
         const prefix = `mcp-tool:mcp__${name}__`;

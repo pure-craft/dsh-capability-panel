@@ -19,6 +19,8 @@ export interface CapabilitySwitchOptions {
    * geometry instead.
    */
   readonly small?: boolean;
+  /** Main-row mobile target: expand the button's hit area, not its capsule. */
+  readonly touchTarget?: boolean;
 }
 
 /** The 0.1.7 design-system Switch, as far as this panel reads its props. */
@@ -45,13 +47,20 @@ type HostSwitchComponent = (props: HostSwitchProps) => React.ReactElement;
 export function capabilitySwitch(options: CapabilitySwitchOptions): React.ReactElement {
   const inert = options.disabled || options.busy;
   const small = options.small === true;
+  const targetClass = options.touchTarget === true ? 'ci-switch-target' : '';
+  // A single change path for pointer and keyboard input. Inert controls must
+  // refuse writes even if a host implementation invokes its callback anyway.
+  const onCheckedChange = (checked: boolean) => {
+    if (!inert) options.onCheckedChange(checked);
+  };
   const HostSwitch = (primitives as unknown as { Switch?: HostSwitchComponent }).Switch;
   if (HostSwitch !== undefined) {
     const control = React.createElement(HostSwitch, {
       checked: options.checked,
-      onChange: options.onCheckedChange,
+      onChange: onCheckedChange,
       label: options.label,
       disabled: inert,
+      className: targetClass,
     });
     // The wrapper owns the shrunken layout box (36×20 → 29×16) so the scale
     // leaves no phantom spacing; the transform centers the capsule inside it.
@@ -65,11 +74,13 @@ export function capabilitySwitch(options: CapabilitySwitchOptions): React.ReactE
   return React.createElement(
     Switch.Root,
     {
-      className: 'ci-switch',
+      className: `ci-switch ${targetClass}`.trim(),
+      render: React.createElement('button', { type: 'button' }),
+      nativeButton: true,
       checked: options.checked,
       disabled: inert,
       'aria-label': options.label,
-      onCheckedChange: options.onCheckedChange,
+      onCheckedChange,
       style: {
         position: 'relative',
         width: geometry.track.width,

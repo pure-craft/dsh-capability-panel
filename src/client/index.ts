@@ -500,17 +500,16 @@ export function apply(ctx: SlotContext): void {
         return chip(text, color);
       };
 
-      // Base UI Switch renders the button with role/aria-checked wired; we
-      // keep the track sizing and token colors.
-      // The host capsule is 36×20 — fine with a mouse, too small to hit
-      // reliably with a thumb. `.ci-switch-cell` gives it a 44px touch box on
-      // phones without changing how the control itself looks.
+      // The cell reserves phone layout space only. touchTarget attaches the
+      // 44px hit-area pseudo-element to the actual host/Base UI button, so a
+      // tap beside the unchanged capsule activates that same control once.
       const switchControl = (kind: 'skill' | 'mcp-server' | 'mcp-tool' | 'system-tool', name: string, enabled: boolean) =>
         h(
           'span',
           { className: 'ci-switch-cell' },
           capabilitySwitch({
             checked: enabled,
+            touchTarget: true,
             disabled: sessionId === null,
             busy: snap.loading,
             label: t(enabled ? 'action.disable' : 'action.enable', { name }),

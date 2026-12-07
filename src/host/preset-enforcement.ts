@@ -30,6 +30,8 @@ export function registerPresetEnforcement(
   presetTools: PresetToolController,
   sessionOverrides: SessionOverrideStore,
 ): void {
+  const lifetime = new AbortController();
+  ctx.effect(() => () => { lifetime.abort(); }, 'capability-panel: enforcement lifetime');
   /**
    * Subscribe to `agent/created` so that NOTHING this plugin does can veto the
    * agent. Cordis treats a synchronous listener failure as a veto and only
@@ -40,7 +42,7 @@ export function registerPresetEnforcement(
    */
   /** Read both stored layers and seed them onto one session's capability state. */
   const applyStoredPositions = (agent: AgentLike): Promise<void> | undefined => {
-    if (typeof agent.id !== 'string') return undefined;
+    if (lifetime.signal.aborted || typeof agent.id !== 'string') return undefined;
     const sessionId = agent.id;
     const presetId = ctx.get('agentPresets', false)?.composedPreset(agent.ctx);
     const defaults = presetId === undefined ? undefined : presetTools.defaultsFor(presetId);
@@ -49,6 +51,7 @@ export function registerPresetEnforcement(
     if (!hasDefaults && overrides === undefined) return undefined;
     return (async () => {
       if (hasDefaults && defaults !== undefined) await capabilities.seed(sessionId, defaults);
+      if (lifetime.signal.aborted) return;
       if (overrides !== undefined) await capabilities.restore(sessionId, overrides);
     })();
   };
@@ -101,7 +104,7 @@ export function registerPresetEnforcement(
    */
   ctx.on('agent-preset/selected', (sessionId: unknown, presetId: unknown) => {
     try {
-      if (typeof sessionId !== 'string' || typeof presetId !== 'string') return undefined;
+      if (lifetime.signal.aborted || typeof sessionId !== 'string' || typeof presetId !== 'string') return undefined;
       const defaults = presetTools.defaultsFor(presetId) ?? { tools: [], skills: [] };
       const overrides = sessionOverrides.overridesFor(sessionId);
       return capabilities.reseed(sessionId, defaults, overrides);
@@ -129,6 +132,7 @@ export function registerPresetEnforcement(
   let remasking = false;
   let pendingSweep = false;
   ctx.on('tools/change', () => {
+    if (lifetime.signal.aborted) return undefined;
     if (remasking) {
       pendingSweep = true;
       return undefined;
@@ -149,6 +153,7 @@ export function registerPresetEnforcement(
               return;
             }
             for (const agent of live) {
+              if (lifetime.signal.aborted) return;
               try {
                 const sessionId = agent?.id;
                 if (typeof sessionId !== 'string') continue;
@@ -177,7 +182,7 @@ export function registerPresetEnforcement(
           } finally {
             remasking = false;
           }
-        } while (pendingSweep);
+        } while (pendingSweep && !lifetime.signal.aborted);
       })();
     } catch {
       return undefined;

@@ -54,6 +54,12 @@ export const PANEL_CSS = [
   '@media (max-width:520px){.ci-panel{width:calc(100vw - 12px);max-height:min(72dvh,var(--available-height,72dvh));padding:8px 10px}',
   '.ci-row-head{min-height:44px;padding:8px 6px;margin:0 -6px}',
   '.ci-switch-cell{min-width:44px;min-height:44px;margin:-10px 0}',
+  // Pseudo-elements participate in their originating button's hit testing.
+  // Keep the capsule dimensions intact; the cell above reserves this space so
+  // the extension cannot cover a neighbouring action. No second click handler,
+  // label, or interactive wrapper means no bubbling-induced double toggle.
+  '.ci-switch-target{position:relative;overflow:visible}',
+  '.ci-switch-target::after{content:"";position:absolute;width:44px;height:44px;left:50%;top:50%;transform:translate(-50%,-50%)}',
   '.ci-tab{height:32px}}',
   '.ci-panel[data-starting-style],.ci-panel[data-ending-style]{opacity:0;transform:scale(.96) translateY(4px)}',
   '.ci-collapse{height:var(--collapsible-panel-height);transition:height .14s var(--ds-ease-in-out,ease);overflow:hidden}',

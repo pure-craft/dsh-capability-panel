@@ -33,6 +33,9 @@ interface FixtureOptions {
   agentsGetThrows?: boolean;
   noAgentId?: boolean;
   noAgentPresets?: boolean;
+  onRegisterSkill?: () => void;
+  twoLiveAgents?: boolean;
+  readSkill?: (name: string) => Promise<unknown>;
 }
 
 function fixture(options: FixtureOptions = {}) {
@@ -52,6 +55,7 @@ function fixture(options: FixtureOptions = {}) {
     registeredSkills.push(entry);
     const dispose = vi.fn();
     skillDisposers.push(dispose);
+    options.onRegisterSkill?.();
     return dispose;
   });
   const promptNotes: { name: string; text: () => string }[] = [];
@@ -96,7 +100,7 @@ function fixture(options: FixtureOptions = {}) {
           get: (sessionId: string) => agentsById.get(sessionId),
           list: () => {
             if (options.agentsListThrows === true) throw new Error('registry gone');
-            return options.noAgentId === true ? [{ ctx: agent.ctx }] : [agent];
+            return options.noAgentId === true ? [{ ctx: agent.ctx }] : options.twoLiveAgents === true ? [agent, { ...agent, id: 'session-2' }] : [agent];
           },
         };
       }
@@ -125,7 +129,8 @@ function fixture(options: FixtureOptions = {}) {
       }
       if (name === 'skills') {
         return {
-          get: () => {
+          get: (name: string) => {
+            if (options.readSkill !== undefined) return options.readSkill(name);
             const resolved = options.skillGetThrows === true
               ? Promise.reject(new Error('unreadable'))
               : options.skillGetUndefined === true
@@ -156,7 +161,8 @@ function fixture(options: FixtureOptions = {}) {
     },
   };
 
-  const capabilities = createCapabilityController(ctx as never, () => {}, {});
+  const appendStats = vi.fn();
+  const capabilities = createCapabilityController(ctx as never, appendStats, {});
   let currentDefaults = options.defaults;
   const presetTools = {
     defaultsFor: () => {
@@ -176,6 +182,7 @@ function fixture(options: FixtureOptions = {}) {
 
   return {
     capabilities,
+    appendStats,
     schemaReads: () => schemaReads,
     agent,
     setDefaults(next: { tools: string[]; skills: string[] } | undefined) {
@@ -1014,5 +1021,128 @@ describe('stored positions on a live agent at mount', () => {
   it('skips agents whose session has no stored record', () => {
     const fx = fixture();
     expect(fx.capabilities.state('session-1')).toBeUndefined();
+  });
+});
+
+describe('controller mount lifetime', () => {
+  const overrides = { skills: { writing: false, second: false }, mcpServers: {}, mcpTools: {}, systemTools: { bash: false } };
+
+  it('cancels detached mount restoration during a pending skill read and consumes its rejection', async () => {
+    const fx = fixture({ overrides, deferSkillGet: true });
+    await vi.waitFor(() => { expect(fx.skillGetArmed()).toBe(true); });
+    fx.disposeFiber();
+    fx.releaseSkillGet();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fx.registerSkill).not.toHaveBeenCalled();
+    expect(fx.restrict).not.toHaveBeenCalled();
+    expect(fx.capabilities.states.size).toBe(0);
+    await expect(fx.capabilities.set('session-1', 'system-tool', 'bash', false)).rejects.toThrow('controller is disposed');
+    await fx.emitCreated();
+    await fx.emitSelected('session-1', 'alpha');
+    await fx.emitToolsChange();
+    expect(fx.capabilities.states.size).toBe(0);
+  });
+
+  it('skips queued writes and live intent/stats after an in-flight toggle is disposed', async () => {
+    const fx = fixture({ deferSkillGet: true });
+    const pending = fx.capabilities.set('session-1', 'skill', 'writing', false);
+    const queued = fx.capabilities.set('session-1', 'system-tool', 'bash', false);
+    const failures = Promise.all([
+      expect(pending).rejects.toThrow('controller is disposed'),
+      expect(queued).rejects.toThrow('controller is disposed'),
+    ]);
+    await vi.waitFor(() => { expect(fx.skillGetArmed()).toBe(true); });
+    fx.disposeFiber();
+    fx.releaseSkillGet();
+    await failures;
+    expect(fx.registerSkill).not.toHaveBeenCalled();
+    expect(fx.restrict).not.toHaveBeenCalled();
+    expect(fx.appendStats).not.toHaveBeenCalled();
+    expect(fx.capabilities.states.size).toBe(0);
+  });
+
+  it('retires a disposer returned by a registry which tears down the controller reentrantly', async () => {
+    let teardown = (): void => {};
+    const fx = fixture({ onRegisterSkill: () => { teardown(); } });
+    teardown = () => { fx.disposeFiber(); };
+    await expect(fx.capabilities.set('session-1', 'skill', 'writing', false)).rejects.toThrow('controller is disposed');
+    expect(fx.skillDisposers[0]).toHaveBeenCalledOnce();
+    expect(fx.promptNotes).toEqual([]);
+    expect(fx.capabilities.states.size).toBe(0);
+  });
+
+  it('stops enforcement between seeding and restoring when the mount is disposed', async () => {
+    const fx = fixture({ ...defaults([], ['writing']), overrides, deferSkillGet: true });
+    const restore = vi.spyOn(fx.capabilities, 'restore');
+    await vi.waitFor(() => { expect(fx.skillGetArmed()).toBe(true); });
+    fx.disposeFiber();
+    fx.releaseSkillGet();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(restore).not.toHaveBeenCalled();
+    expect(fx.registerSkill).not.toHaveBeenCalled();
+  });
+});
+
+describe('enforcement lifetime independently of controller completion', () => {
+  it('does not start restore when a successful seed finishes after teardown', async () => {
+    const fx = fixture({ overrides: { skills: {}, mcpServers: {}, mcpTools: {}, systemTools: {} } });
+    fx.setDefaults({ tools: ['bash'], skills: [] });
+    let finish = (): void => {};
+    vi.spyOn(fx.capabilities, 'seed').mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const restored = vi.spyOn(fx.capabilities, 'restore');
+    const applied = fx.emitCreated();
+    fx.disposeFiber();
+    finish();
+    await applied;
+    expect(restored).not.toHaveBeenCalled();
+  });
+
+  it('does not visit the next live agent or run a queued trailing sweep after teardown', async () => {
+    const fx = fixture({ twoLiveAgents: true });
+    fx.setDefaults({ tools: ['bash'], skills: [] });
+    const remask = vi.spyOn(fx.capabilities, 'remask').mockImplementation(async () => {
+      await fx.emitToolsChange();
+      fx.disposeFiber();
+    });
+    await fx.emitToolsChange();
+    expect(remask).toHaveBeenCalledOnce();
+  });
+
+  it('does not run the trailing sweep if the last live agent finishes after teardown', async () => {
+    const fx = fixture();
+    fx.setDefaults({ tools: ['bash'], skills: [] });
+    const remask = vi.spyOn(fx.capabilities, 'remask').mockImplementation(async () => {
+      await fx.emitToolsChange();
+      fx.disposeFiber();
+    });
+    await fx.emitToolsChange();
+    expect(remask).toHaveBeenCalledOnce();
+  });
+});
+
+describe('concurrent seed reads', () => {
+  it('owns a completed shadow while its sibling read is pending, then cancels the sibling', async () => {
+    let finish = (_value: unknown): void => {};
+    const fx = fixture({ readSkill: (name) => name === 'slow'
+      ? new Promise((resolve) => { finish = resolve; })
+      : Promise.resolve({ name, description: 'd', content: 'c' }) });
+    const pending = fx.capabilities.seed('session-1', { tools: [], skills: ['fast', 'slow'] });
+    const failure = expect(pending).rejects.toThrow('controller is disposed');
+    await vi.waitFor(() => { expect(fx.registerSkill).toHaveBeenCalledOnce(); });
+    expect(fx.capabilities.state('session-1')?.skills.has('fast')).toBe(true);
+    fx.disposeFiber();
+    expect(fx.skillDisposers[0]).toHaveBeenCalledOnce();
+    finish({ name: 'slow', description: 'd', content: 'c' });
+    await failure;
+    expect(fx.registerSkill).toHaveBeenCalledOnce();
+    expect(fx.capabilities.states.size).toBe(0);
+  });
+
+  it('registers duplicate skill defaults only once and retains their disposer', async () => {
+    const fx = fixture();
+    await fx.capabilities.seed('session-1', { tools: [], skills: ['writing', 'writing'] });
+    expect(fx.registerSkill).toHaveBeenCalledOnce();
+    fx.disposeFiber();
+    expect(fx.skillDisposers[0]).toHaveBeenCalledOnce();
   });
 });

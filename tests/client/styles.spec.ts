@@ -14,6 +14,8 @@ describe('panel theme contract', () => {
     expect(PANEL_CSS).toContain('.ci-panel{width:min(480px,calc(100vw - 16px))');
     expect(PANEL_CSS).toContain('@media (max-width:520px){.ci-panel{width:calc(100vw - 12px)');
     expect(PANEL_CSS).toContain('.ci-switch-cell{min-width:44px;min-height:44px');
+    expect(PANEL_CSS).toContain('.ci-switch-target{position:relative;overflow:visible}');
+    expect(PANEL_CSS).toContain('.ci-switch-target::after{content:"";position:absolute;width:44px;height:44px;left:50%;top:50%;transform:translate(-50%,-50%)}');
     expect(PANEL_CSS).toContain('.ci-row-head{min-height:44px');
   });
 

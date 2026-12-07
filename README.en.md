@@ -37,7 +37,8 @@ This plugin turns both into one panel at the right of the composer.
 - **Ground-truth load states.** Every skill reports what the model actually sees on the next request: `loaded` (full instructions in context), `truncated` (the pruner kept head & tail, cut the middle), `evicted` (compaction took it entirely), or `not loaded` — plus a cumulative load count, so a skill reloaded after eviction reads `loaded ×2`.
 - **Per-session switches that survive restarts.** Turn a skill, tool, or whole MCP server off for the current conversation. The switch applies from the next prompt assembly, stays bound to that session across a dsh restart, and never touches another session or the conversation history.
 
-> **DSH core limitation:** `tools.restrict()` currently removes inherited tools from model-visible schemas but cannot remove tools registered on the agent itself. When an agent-owned tool is turned off, its definition still occupies model request context. The plugin guards execution and tells the model not to call it, but cannot promise schema removal until DSH provides an opt-in core API. This is tracked separately from the plugin fixes.
+> **DSH core limitation:** `tools.restrict()` currently removes inherited tools from model-visible schemas but cannot remove tools registered on the agent itself. When an agent-owned tool is turned off, its definition still occupies model request context. The plugin guards execution and tells the model not to call it, but cannot promise schema removal until DSH provides an opt-in core API. This is tracked separately in [Issue #14](https://github.com/pure-craft/dsh-capability-panel/issues/14).
+
 - **Preset defaults.** Settings → Capability Panel stores the default capability set per agent preset; sessions created or resumed afterward inherit it. The same card interaction as the host’s built-in plugin page: the whole upper block of a card expands on click, switches stay at the card foot, All / Skills / MCP / Tools category switching, source grouping — a preset default is a starting point the session can still override.
 - **MCP grouped by server.** Two hundred tools behind two servers stay scannable: collapse to one row per server, flip the whole server in one write.
 - **Offline servers stay listed.** An MCP server declared in the host composition but currently registering no tools (a local on-demand service that isn't running) still gets a row — marked honestly as "no tools registered", showing the positions already stored off for it, with a **Reload** button that retries the connection now. Late-registered tools also pick up the session's stored defaults automatically.
@@ -64,7 +65,7 @@ This plugin turns both into one panel at the right of the composer.
 - **Local-first, zero network**: the data route accepts loopback callers only, and the plugin makes no outbound calls, sends no telemetry, and talks to no third-party service — settings and stats stay in the local `$DSH_HOME` (see "Where data lives").
 - **Instant even on huge sessions**: on a 60k-event, tens-of-MB session log the panel still opens instantly — zero-copy surface reads, one read per open, no polling, no background work.
 - **History-preserving switches**: a switch never rewrites conversation history — disabled capabilities stay intact in the log, and the "these are off" note is recomputed at every assembly. Every switch is a reversible decision, not irreversible surgery.
-- **Sanctioned seams only**: every capability comes from dsh's official extension points (`tools.restrict`, `system-prompt/assemble`, the settings namespace, UI slots) — no monkey-patching, so host upgrades are far less likely to break it.
+- **Sanctioned seams only**: every capability comes from dsh's official extension points (`tools.restrict`, the settings namespace, UI slots) — no monkey-patching, so host upgrades are far less likely to break it.
 - **Theme comes free**: all colors are host design tokens, and the icons, switches, and segmented controls are the host's own components — light/dark and language switches follow the host automatically, no theme code to maintain.
 - **i18n-friendly**: panel copy follows the host's UI language (中文/English), and the docs are kept section-aligned across four languages.
 
@@ -103,7 +104,7 @@ Open any conversation and click the panel icon at the right of the composer; the
 
 `run_code` is the reserved Code Mode transport — the registry forbids masking it, so its switch is locked on.
 
-Two scopes, same switches: **the composer panel** is bound to the session in front of you (and restored with it after a restart); **Settings → Capability Panel** decides what every later session starts from. Preset defaults are read when a session agent is created — they do not rewrite preset files and do not change agents that are already running.
+Two scopes, same switches: **the composer panel** is bound to the session in front of you (and restored with it after a restart); **Settings → Capability Panel** decides what every later session starts from. Preset defaults are read when a session agent is created; plugin mounting or reloading also restores defaults and saved session switches for existing agents, with session switches taking precedence. Editing defaults does not immediately change running agents or rewrite preset files.
 
 ![Settings → Capability Panel: per-preset default capabilities](docs/images/panel-settings.png)
 
