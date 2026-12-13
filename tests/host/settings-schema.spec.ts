@@ -32,6 +32,11 @@ describe('ToolkitSettingsSchema', () => {
 });
 
 describe('normalizeToolkitSettings', () => {
+  it('unwraps volatile fields from the actual Config schema without dropping plain map keys', () => {
+    const raw = { insightsEntry: false, presets: { get: ['read'] }, presetSkills: { alpha: ['example'] }, sessions: {} };
+    expect(normalizeToolkitSettings(ToolkitSettingsSchema(raw))).toEqual(raw);
+    expect(normalizeToolkitSettings(raw)).toEqual(raw);
+  });
   // `describe()` projects only fields that exist in the stored value; a section
   // written before a key existed, or absent entirely, must still read as the
   // three empty maps the schema's defaults promise.

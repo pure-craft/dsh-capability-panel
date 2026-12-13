@@ -34,11 +34,8 @@ export function registerPresetEnforcement(
   ctx.effect(() => () => { lifetime.abort(); }, 'capability-panel: enforcement lifetime');
   /**
    * Subscribe to `agent/created` so that NOTHING this plugin does can veto the
-   * agent. Cordis treats a synchronous listener failure as a veto and only
-   * reports a rejected promise, so both halves are contained: the synchronous
-   * prelude (reading settings, resolving services) is wrapped here, and the
-   * asynchronous body reports through the returned promise. Applying a stored
-   * preference is never worth costing the user their session.
+   * agent. Some hosts await this event before publishing the agent, so contain
+   * failures from both the synchronous settings read and asynchronous seeding.
    */
   /** Read both stored layers and seed them onto one session's capability state. */
   const applyStoredPositions = (agent: AgentLike): Promise<void> | undefined => {
@@ -50,9 +47,9 @@ export function registerPresetEnforcement(
     const overrides = sessionOverrides.overridesFor(sessionId);
     if (!hasDefaults && overrides === undefined) return undefined;
     return (async () => {
-      if (hasDefaults && defaults !== undefined) await capabilities.seed(sessionId, defaults);
+      if (hasDefaults && defaults !== undefined) await capabilities.seed(sessionId, defaults).catch(() => undefined);
       if (lifetime.signal.aborted) return;
-      if (overrides !== undefined) await capabilities.restore(sessionId, overrides);
+      if (overrides !== undefined) await capabilities.restore(sessionId, overrides).catch(() => undefined);
     })();
   };
 
@@ -107,15 +104,15 @@ export function registerPresetEnforcement(
       if (lifetime.signal.aborted || typeof sessionId !== 'string' || typeof presetId !== 'string') return undefined;
       const defaults = presetTools.defaultsFor(presetId) ?? { tools: [], skills: [] };
       const overrides = sessionOverrides.overridesFor(sessionId);
-      return capabilities.reseed(sessionId, defaults, overrides);
+      return capabilities.reseed(sessionId, defaults, overrides).catch(() => undefined);
     } catch {
       return undefined;
     }
   });
 
   /**
-   * Re-mask when the tool registry changes. seed() can only mask names that
-   * are registered at that moment (tools.restrict refuses unknown names), so
+   * Re-mask when the tool registry changes. seed() only masks names that
+   * are registered at that moment (and older hosts refuse unknown names), so
    * an on-demand MCP server that connects AFTER the session was created would
    * otherwise arrive with every tool enabled, preset default or not. The
    * registry broadcasts every layer change through this event — late

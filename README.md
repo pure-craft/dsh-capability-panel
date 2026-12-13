@@ -20,7 +20,7 @@
 | 是什么 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)(`dsh`)的 web 插件：一个技能与 MCP 管理面板，列出当前会话的技能（skills）、MCP 服务器（MCP servers）与系统工具（tools）及其真实的在不在上下文状态，并能逐项开关 |
 | 什么时候用 | 回答"为什么 agent 不知道这个技能";看一个加载过的技能是否挺过了剪枝/压缩;只在当前会话里关掉某个工具或 MCP 服务器;为 preset 设置默认能力集合;统计关闭后被拦截的调用次数 |
 | 安装 | `dsh plugin --profile web add dsh-capability-panel`(然后重启 dsh) |
-| 要求 | dsh web profile,dsh ≥ 0.1.2-alpha.4(更早版本可运行,但加载状态降级显示;0.1.7+ 起预设目录打开随宿主 API 演进降级);`@deepseek-ai/*` peer 全部由宿主提供 |
+| 要求 | DSH Web 界面，支持 `0.3.0-rc.1`；完整版本范围见 `engines.dsh`。`@deepseek-ai/*` peer 全部由宿主提供 |
 | 数据 | 设置区段:dsh 0.1.7+ 存在当前 profile 补丁中本插件条目的 Config(按条目 id 寻址),≤ 0.1.6 在 `$DSH_HOME/settings.yaml` 的 `capability-panel` 命名空间;统计在 `$DSH_HOME/capability-panel/stats.jsonl`;loopback API `/api/capability-panel` |
 | 包 | npm 上的 `dsh-capability-panel`;bundle id `capability-panel` |
 
@@ -81,7 +81,7 @@ dsh plugin --profile web add github:pure-craft/dsh-capability-panel
 
 安装后需要重启 dsh 才生效。
 
-要求 DeepSeek Harness 的 web profile(`dsh web`),dsh ≥ 0.1.2-alpha.4(更早版本可运行,加载状态降级显示)。同一构建兼容到最新 0.1.7;仅「按预设名打开其目录」在 0.1.7+ 不可用(新版花名册不再携带路径),其余功能全量保留。所有 `@deepseek-ai/*` 运行时件都由宿主以 peer 依赖形式提供——没有别的要装。
+需要 DeepSeek Harness 的 Web 界面（`dsh web` 或桌面应用）。支持 DSH `0.3.0-rc.1`，旧版兼容范围见 `engines.dsh`。如果宿主未提供预设路径，则无法按预设名打开目录。所有 `@deepseek-ai/*` 运行时依赖都由宿主提供，无需另行安装。
 
 **安装即用，不需要预先配置**——工具洞察入口可在设置中单独隐藏。重启后可从这些位置访问：
 

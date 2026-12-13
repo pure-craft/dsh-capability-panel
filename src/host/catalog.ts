@@ -4,6 +4,8 @@ import type { RawEvent } from '../load-state.js';
 import type { AgentLike, HostServices, SessionCapabilityState } from './types.js';
 import { RESERVED_TOOL } from './reserved.js';
 import { readConfiguredMcpServers } from './mcp-connections.js';
+import { visibleToolInventory } from './tool-inventory.js';
+import type { ToolSummary } from './tool-inventory.js';
 import { loadFileAddressFor, previewAddressFor, resolveInstructionFile } from './skill-preview.js';
 
 /** Coerce a skill summary field to a string, falling back when the runtime shape is wrong. */
@@ -250,33 +252,35 @@ export function readMcp(
   try {
     const names: string[] = [];
     const descriptions = new Map<string, string>();
-    const collect = (scope: AgentLike | undefined): void => {
-      for (const schema of tools.schemas(scope)) {
-        if (typeof schema.name !== 'string' || !schema.name.startsWith('mcp__')) continue;
-        if (!names.includes(schema.name)) {
-          names.push(schema.name);
-          if (typeof schema.description === 'string' && schema.description !== '') descriptions.set(schema.name, schema.description);
-        }
+    const add = (name: string, description?: string): void => {
+      if (!name.startsWith('mcp__') || names.includes(name)) return;
+      names.push(name);
+      if (description !== undefined && description !== '') descriptions.set(name, description);
+    };
+    const collect = (inventory: ReadonlyMap<string, ToolSummary>): void => {
+      for (const row of inventory.values()) {
+        add(row.name, row.description);
       }
     };
-    collect(undefined);
-    if (agent !== undefined) collect(agent);
-    const globalNames = new Set<string>();
-    for (const schema of tools.schemas()) {
-      if (typeof schema.name === 'string' && schema.name.startsWith('mcp__')) globalNames.add(schema.name);
+    const globalNames = visibleToolInventory(tools);
+    const sessionNames = agent === undefined ? undefined : visibleToolInventory(tools, agent);
+    collect(globalNames);
+    if (sessionNames !== undefined) collect(sessionNames);
+    const known = agent === undefined ? undefined : tools.names?.(agent).known;
+    if (known !== undefined) {
+      // A masked preset contribution disappears even from scoped visibility;
+      // retain its switch while registered, not after the provider is gone.
+      for (const name of disabledTools) if (known.has(name)) add(name);
+      for (const roster of maskedServerNames?.values() ?? []) {
+        for (const name of roster) if (known.has(name)) add(name);
+      }
     }
     // The session's own view is the reachability truth: a name absent from it
     // is not callable by the model right now, whoever masked it (this panel's
     // switch, or another plugin's session-scoped restrict — e.g. a lazy-load
     // manager). The list still shows the name (merged from the global view so
     // a masked row can be re-enabled), but it must not read as "on".
-    const sessionNames = new Set<string>();
-    if (agent !== undefined) {
-      for (const schema of tools.schemas(agent)) {
-        if (typeof schema.name === 'string' && schema.name.startsWith('mcp__')) sessionNames.add(schema.name);
-      }
-    }
-    const reachable = (name: string): boolean => agent === undefined || sessionNames.has(name);
+    const reachable = (name: string): boolean => sessionNames === undefined || sessionNames.has(name);
     const configuredServers = readConfiguredMcpServers(services);
     const groups: McpServerEntry[] = groupMcpTools(names).map((group) => {
       const enabled = !disabledServers.has(group.server);
@@ -341,18 +345,12 @@ export function readSystemTools(
     // those apart: the row stays listed, because the session may switch it
     // back on, but reporting it as enabled would claim the model can reach
     // something it cannot.
-    let reachable: Set<string> | undefined;
-    if (agent !== undefined) {
-      reachable = new Set<string>();
-      for (const schema of tools.schemas(agent)) {
-        if (typeof schema.name === 'string') reachable.add(schema.name);
-      }
-    }
+    const reachable = agent === undefined ? undefined : visibleToolInventory(tools, agent);
     const byName = new Map<string, ToolEntry>();
-    const collect = (scope: AgentLike | undefined): void => {
-      for (const schema of tools.schemas(scope)) {
-        if (typeof schema.name !== 'string' || schema.name.startsWith('mcp__') || byName.has(schema.name)) continue;
-        const description = typeof schema.description === 'string' && schema.description !== '' ? schema.description : undefined;
+    const collect = (inventory: Iterable<ToolSummary>): void => {
+      for (const schema of inventory) {
+        if (schema.name.startsWith('mcp__') || byName.has(schema.name)) continue;
+        const description = schema.description === '' ? undefined : schema.description;
         byName.set(schema.name, {
           name: schema.name,
           label: schema.name,
@@ -363,8 +361,10 @@ export function readSystemTools(
         });
       }
     };
-    collect(undefined);
-    if (agent !== undefined) collect(agent);
+    collect(visibleToolInventory(tools).values());
+    if (reachable !== undefined) collect(reachable.values());
+    const known = agent === undefined ? undefined : tools.names?.(agent).known;
+    if (known !== undefined) collect([...disabledTools].filter((name) => known.has(name)).map((name) => ({ name })));
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   } catch (error) {
     degraded.push(`tool read failed: ${error instanceof Error ? error.message : String(error)}`);

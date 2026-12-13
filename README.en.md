@@ -20,7 +20,7 @@ A skills & MCP management panel: every skill, every MCP server, and every system
 | What | A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) web plugin: a skill and MCP management panel that lists the live session's skills, MCP servers, and system tools with their true in-context state, plus switches to toggle them |
 | Use it to | answer "why doesn't the agent know this skill"; see whether a loaded skill survived pruning/compaction; turn a tool or MCP server off for one session only; set per-preset default capabilities; count blocked tool calls after a disable |
 | Install | `dsh plugin --profile web add dsh-capability-panel` (then restart dsh) |
-| Requires | dsh web profile, dsh ≥ 0.1.2-alpha.4 (older versions run with load states degraded; on 0.1.7+ opening a preset's folder is unavailable as the host API evolved); all `@deepseek-ai/*` peers provided by the host |
+| Requires | DSH web UI; supports `0.3.0-rc.1`. See `engines.dsh` for the full range. The host provides all `@deepseek-ai/*` peers |
 | Data | Settings section: on dsh 0.1.7+ in this plugin entry's own Config inside the active profile patch (addressed by entry id), on ≤ 0.1.6 in the `capability-panel` namespace of `$DSH_HOME/settings.yaml`; stats at `$DSH_HOME/capability-panel/stats.jsonl`; loopback API `/api/capability-panel` |
 | Package | `dsh-capability-panel` on npm; bundle id `capability-panel` |
 
@@ -81,7 +81,7 @@ dsh plugin --profile web add github:pure-craft/dsh-capability-panel
 
 Restart dsh for the install to take effect.
 
-Requires a DeepSeek Harness web profile (`dsh web`), dsh ≥ 0.1.2-alpha.4 (older versions run with load states degraded). One build serves everything up to the latest 0.1.7; only "open a preset's folder by name" is unavailable on 0.1.7+ (the newer roster no longer carries paths), everything else stays fully functional. All `@deepseek-ai/*` runtime pieces are provided by the host as peer dependencies — there is nothing else to install.
+Requires the DeepSeek Harness web UI (`dsh web` or the desktop app). DSH `0.3.0-rc.1` is supported; see `engines.dsh` for older compatible versions. Opening a preset folder by name is unavailable if the host does not provide its path. The host provides all `@deepseek-ai/*` runtime dependencies; there is nothing else to install.
 
 **No setup required** — the tool insights composer entry can be hidden independently on the insights page. After the restart, access the plugin from:
 

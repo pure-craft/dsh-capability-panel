@@ -20,7 +20,7 @@
 | 무엇 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)(`dsh`) 웹 플러그인: 스킬 & MCP 관리 패널로, 현재 세션의 스킬(skills)·MCP 서버(MCP servers)·시스템 도구(tools)와 그 실제 인컨텍스트 상태를 나열하고 개별 전환 |
 | 용도 | "왜 에이전트가 이 스킬을 모르지?" 해결. 로드된 스킬이 프루닝/컴팩션에서 살아남았는지 확인. 특정 도구나 MCP 서버를 이 세션에서만 끄기. 프리셋별 기본 capability 세트 설정. 비활성화 후 차단된 호출 횟수 계측 |
 | 설치 | `dsh plugin --profile web add dsh-capability-panel`(설치 후 dsh 재시작) |
-| 요구 사항 | dsh web 프로필, dsh ≥ 0.1.2-alpha.4(이전 버전에서도 실행되지만 로드 상태는 degraded 로 표시. 0.1.7 이후에는 호스트 API 변경으로 프리셋 폴더 열기만 사용 불가). `@deepseek-ai/*` peer는 모두 호스트가 제공 |
+| 요구 사항 | DSH 웹 UI. `0.3.0-rc.1` 지원. 전체 버전 범위는 `engines.dsh` 참조. `@deepseek-ai/*` peer는 모두 호스트가 제공 |
 | 데이터 | 설정 섹션: dsh 0.1.7+에서는 활성 profile 패치 내 이 플러그인 엔트리 자신의 Config(엔트리 id로 주소 지정), ≤ 0.1.6에서는 `$DSH_HOME/settings.yaml`의 `capability-panel` 네임스페이스. 통계는 `$DSH_HOME/capability-panel/stats.jsonl`. loopback API `/api/capability-panel` |
 | 패키지 | npm의 `dsh-capability-panel`. bundle id는 `capability-panel` |
 
@@ -77,7 +77,7 @@ dsh plugin --profile web add github:pure-craft/dsh-capability-panel
 
 설치 후 dsh를 재시작해야 적용됩니다.
 
-DeepSeek Harness의 web 프로필(`dsh web`), dsh ≥ 0.1.2-alpha.4가 필요합니다(이전 버전에서도 로드 상태는 degraded 표시로 실행됩니다). 하나의 빌드로 최신 0.1.7까지 지원합니다. 최신 로스터에 경로가 없어 "이름으로 프리셋 폴더 열기"만 사용할 수 없고, 나머지 기능은 그대로입니다. `@deepseek-ai/*` peer는 모두 호스트가 제공하므로 추가로 설치할 것은 없습니다.
+DeepSeek Harness의 웹 UI(`dsh web` 또는 데스크톱 앱)가 필요합니다. DSH `0.3.0-rc.1`을 지원하며, 이전 버전의 호환 범위는 `engines.dsh`를 참조하세요. 호스트에서 프리셋 경로를 제공하지 않으면 이름으로 폴더를 열 수 없습니다. `@deepseek-ai/*` 런타임 의존성은 모두 호스트가 제공하므로 추가 설치가 필요 없습니다.
 
 **사전 설정 불필요**——대화 인사이트 진입점은 인사이트 페이지에서 별도로 숨길 수 있습니다. 재시작 후 다음 위치에서 접근할 수 있습니다:
 

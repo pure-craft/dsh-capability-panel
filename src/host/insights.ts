@@ -7,12 +7,18 @@ import { createInsightsStore } from './insights-store.js';
 interface SessionRecord { header: InsightsHeader }
 function headerIdentity(header: InsightsHeader): string { return JSON.stringify(header); }
 interface LiveSession { header: InsightsHeader; seq: number }
+interface ProjectionHandle {
+  stateOf(session: LiveSession): unknown;
+  dispose(): void | Promise<void>;
+}
+type ProjectionRegistration = (() => void | Promise<void>) | PromiseLike<ProjectionHandle>;
 interface Projections {
-  register(definition: ReturnType<typeof createInsightsDefinition>): () => void;
-  stateOf(session: LiveSession, key: string): unknown;
+  register(definition: ReturnType<typeof createInsightsDefinition>): ProjectionRegistration;
+  stateOf?(session: LiveSession, key: string): unknown;
+  getProjectionsFromCache?(header: InsightsHeader, keys: readonly string[]): unknown;
 }
 interface Query { listSessions(signal?: AbortSignal): Promise<SessionRecord[]> }
-interface Cache { cachedSnapshot(header: InsightsHeader, keys: readonly string[]): unknown }
+interface LegacyCache { cachedSnapshot?(header: InsightsHeader, keys: readonly string[]): unknown }
 interface Persistence {
   stat(id: string): Promise<{ revision: string; eventCount?: number } | undefined>;
   open(id: string, access: 'read', options: { signal?: AbortSignal | undefined }): Promise<{
@@ -33,21 +39,43 @@ function rows(values: Record<string, { count: number; lastUsed: number | null }>
 function latest(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : Math.max(a, b);
 }
+type ProjectionReadiness = { handle?: ProjectionHandle } | { error: unknown };
+interface RegisteredProjection {
+  service: Projections;
+  ready: Promise<ProjectionReadiness>;
+  release(): Promise<void>;
+}
+function attachProjection(service: Projections): RegisteredProjection {
+  const registration = service.register(createInsightsDefinition());
+  // Transitional hosts return a callable thenable. Prefer its awaited handle
+  // over the deprecated callable ABI whenever the registration is awaitable.
+  if (typeof registration === 'function' && !('then' in registration)) {
+    return { service, ready: Promise.resolve({}), async release() { await registration(); } };
+  }
+  const ready: Promise<ProjectionReadiness> = Promise.resolve(registration as PromiseLike<ProjectionHandle>).then(
+    handle => ({ handle }), (error: unknown) => ({ error }),
+  );
+  return { service, ready, async release() {
+    const result = await ready;
+    if ('handle' in result) await result.handle?.dispose();
+  } };
+}
 export function createInsightsController(ctx: InsightsContext) {
   const cells = new Map<string, Cell>();
   const store = createInsightsStore(ctx);
   let active = false;
   let disposed = false;
-  let registered: Projections | undefined;
-  let unregister: (() => void) | undefined;
-  function projections(): Projections | undefined {
+  let registered: RegisteredProjection | undefined;
+  function projections(): RegisteredProjection | undefined {
+    if (disposed) return undefined;
     const service = ctx.get('sessionProjections', false) as Projections | undefined;
-    if (service !== registered) {
-      unregister?.();
-      registered = service;
-      unregister = service?.register(createInsightsDefinition());
+    if (service !== registered?.service) {
+      const previous = registered;
+      registered = undefined;
+      void previous?.release().catch(() => {});
+      if (service !== undefined) registered = attachProjection(service);
     }
-    return service;
+    return registered;
   }
   try { projections(); } catch { /* Optional services can still be mounting. */ }
   async function source(query: InsightsQuery, signal?: AbortSignal) {
@@ -59,13 +87,27 @@ export function createInsightsController(ctx: InsightsContext) {
     if (query.scope === 'workspace' && cwd === null) throw new Error('Workspace session directory is unknown');
     return { records: records.filter(row => query.scope === 'global' || row.header.cwd === cwd), cwd };
   }
-  async function stateFor(header: InsightsHeader): Promise<{ state?: InsightsState; complete: boolean }> {
+  async function stateFor(header: InsightsHeader, warnings: string[]): Promise<{ state?: InsightsState; complete: boolean }> {
     const agents = ctx.get('agents', false) as { get(id: string): { session?: LiveSession } | undefined } | undefined;
     const live = agents?.get(header.id)?.session;
-    const projection = projections();
-    if (live !== undefined && projection !== undefined) {
-      const state = parsedState(projection.stateOf(live, INSIGHTS_KEY));
-      return { ...(state === undefined ? {} : { state }), complete: state !== undefined && !state.limited };
+    let projection: RegisteredProjection | undefined;
+    try {
+      const registration = projections();
+      if (registration !== undefined) {
+        const ready = await registration.ready;
+        if ('error' in ready) throw ready.error;
+        if (registration === registered) {
+          projection = registration;
+          if (live !== undefined) {
+            const state = parsedState(ready.handle !== undefined
+              ? ready.handle.stateOf(live)
+              : projection.service.stateOf?.(live, INSIGHTS_KEY));
+            if (state !== undefined) return { state, complete: !state.limited };
+          }
+        }
+      }
+    } catch (error) {
+      warnings.push(`Session ${header.id}: ${String(error)}`);
     }
     const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
     const cell = cells.get(header.id);
@@ -74,9 +116,18 @@ export function createInsightsController(ctx: InsightsContext) {
       if (stat?.revision === cell.revision) return { state: cell.state, complete: cell.complete && !cell.state.limited };
       cells.delete(header.id);
     }
-    const cache = ctx.get('sessionProjectionCache', false) as Cache | undefined;
-    const snapshot = recordOf(cache?.cachedSnapshot(header, [INSIGHTS_KEY]));
-    let state = parsedState(recordOf(snapshot['values'])[INSIGHTS_KEY]);
+    let state: InsightsState | undefined;
+    try {
+      const modern = projection?.service;
+      const snapshot = recordOf(modern?.getProjectionsFromCache !== undefined
+        ? modern.getProjectionsFromCache(header, [INSIGHTS_KEY])
+        : (ctx.get('sessionProjectionCache', false) as LegacyCache | undefined)?.cachedSnapshot?.(header, [INSIGHTS_KEY]));
+      state = parsedState(recordOf(snapshot['values'])[INSIGHTS_KEY]);
+    } catch (error) {
+      // A cache failure need not prevent use of the plugin's own saved state,
+      // or stop a user-requested backfill from rebuilding it.
+      warnings.push(`Session ${header.id}: ${String(error)}`);
+    }
     if (state === undefined) {
       const stored = await store.get(header.id);
       if (stored?.header === headerIdentity(header)) state = stored.state;
@@ -99,7 +150,7 @@ export function createInsightsController(ctx: InsightsContext) {
       knownSessions = listing.records.length;
       for (const { header } of listing.records) {
         try {
-          const result = await stateFor(header);
+          const result = await stateFor(header, warnings);
           complete &&= result.complete;
           const state = result.state;
           if (state === undefined) continue;
@@ -143,7 +194,7 @@ export function createInsightsController(ctx: InsightsContext) {
       let visited = 0;
       for (const { header } of records) {
         if (signal?.aborted === true || disposed) { remainingSessions++; continue; }
-        const existing = await stateFor(header);
+        const existing = await stateFor(header, warnings);
         if (existing.complete) continue;
         remainingSessions++;
         if (budget <= 0 || visited >= 20) continue;
@@ -180,5 +231,13 @@ export function createInsightsController(ctx: InsightsContext) {
     finally { active = false; }
     return { processedSessions, remainingSessions, warnings };
   }
-  return { read, backfill, connect: projections, async dispose() { disposed = true; unregister?.(); cells.clear(); await store.close(); } };
+  return { read, backfill, connect() {
+    try { projections(); } catch { /* A later read can retry a mounting service. */ }
+  }, async dispose() {
+    disposed = true;
+    const previous = registered;
+    registered = undefined;
+    cells.clear();
+    try { await previous?.release(); } finally { await store.close(); }
+  } };
 }

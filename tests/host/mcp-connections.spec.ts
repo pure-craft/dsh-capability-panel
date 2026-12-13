@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readConfiguredMcpServers, restartMcpServer } from '../../src/host/mcp-connections.js';
 import { HttpError } from '../../src/host/errors.js';
+import type { HostServices, McpManagerLike } from '../../src/host/types.js';
 
 function entry(name: unknown, serverName: unknown, options: { disabled?: boolean } = {}) {
   const dispose = vi.fn(() => Promise.resolve());
@@ -14,12 +15,29 @@ function entry(name: unknown, serverName: unknown, options: { disabled?: boolean
   };
 }
 
-function hostWith(entries: readonly unknown[]) {
-  const loader = { entries: () => entries as never };
-  return { get: (name: string) => (name === 'loader' ? loader : undefined) } as never;
+function hostWith(entries: readonly unknown[], manager?: McpManagerLike) {
+  const loader = { entries: () => entries };
+  return {
+    get: (name: string) => (name === 'loader' ? loader : name === 'mcpManager' ? manager : undefined),
+  } as HostServices;
 }
 
 describe('readConfiguredMcpServers', () => {
+  it('includes offline managed servers alongside legacy declarations, but not disabled or removed rows', () => {
+    const host = hostWith([
+      entry('@deepseek-ai/dsh-mcp-client', 'legacy'),
+      entry('@deepseek-ai/dsh-mcp-client', 'disabled'),
+    ], {
+      list: () => [
+        { name: 'offline', configured: true, status: { state: 'failed' } },
+        { name: 'disabled', configured: true, status: { state: 'disabled' } },
+        { name: 'removed', configured: false, status: { state: 'failed' } },
+      ],
+      restart: vi.fn(),
+    });
+    expect([...readConfiguredMcpServers(host)]).toEqual(['offline', 'legacy']);
+  });
+
   it('collects serverName only from mcp-client entries', () => {
     const servers = readConfiguredMcpServers(hostWith([
       entry('@deepseek-ai/dsh-mcp-client', 'ida'),
@@ -60,9 +78,46 @@ describe('readConfiguredMcpServers', () => {
     } as never;
     expect([...readConfiguredMcpServers(broken)]).toEqual(['ida']);
   });
+
+  it('still lists directly mounted clients when the manager read fails', () => {
+    const host = hostWith([entry('@deepseek-ai/dsh-mcp-client', 'legacy')], {
+      list: () => { throw new Error('mid-reload'); },
+      restart: vi.fn(),
+    });
+    expect([...readConfiguredMcpServers(host)]).toEqual(['legacy']);
+  });
 });
 
 describe('restartMcpServer', () => {
+  it('delegates to the manager for a live declaration and leaves the Loader alone', async () => {
+    const target = entry('@deepseek-ai/dsh-mcp-client', 'offline');
+    const restart = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const host = hostWith([target], {
+      list: () => [{ name: 'offline', configured: true, status: { state: 'failed' } }],
+      restart,
+    });
+    await restartMcpServer(host, 'offline');
+    expect(restart).toHaveBeenCalledExactlyOnceWith('offline');
+    expect(target._dispose).not.toHaveBeenCalled();
+    restart.mockRejectedValueOnce(new Error('cleanup incomplete'));
+    await expect(restartMcpServer(host, 'offline')).rejects.toThrow('cleanup incomplete');
+    expect(target._dispose).not.toHaveBeenCalled();
+  });
+
+  it('rejects a disabled managed server and does not treat retained records as declarations', async () => {
+    const restart = vi.fn();
+    const host = hostWith([], {
+      list: () => [
+        { name: 'disabled', configured: true, status: { state: 'disabled' } },
+        { name: 'removed', configured: false, status: { state: 'closed' } },
+      ],
+      restart,
+    });
+    await expect(restartMcpServer(host, 'disabled')).rejects.toMatchObject({ status: 409 });
+    await expect(restartMcpServer(host, 'removed')).rejects.toMatchObject({ status: 404 });
+    expect(restart).not.toHaveBeenCalled();
+  });
+
   it('disposes then refreshes the matching entry', async () => {
     const target = entry('@deepseek-ai/dsh-mcp-client', 'ida');
     const other = entry('@deepseek-ai/dsh-mcp-client', 'dnspy');

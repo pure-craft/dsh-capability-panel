@@ -20,7 +20,7 @@
 | 概要 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)(`dsh`)の web プラグイン。スキル & MCP 管理パネルとして、現在のセッションのスキル(skills)・MCP サーバー(MCP servers)・システムツール(tools)と、その真のコンテキスト内状態を一覧し、個別に切り替える |
 | 用途 | 「なぜエージェントはこのスキルを知らないのか」の解明。ロード済みスキルがプルーニング/コンパクションを生き残ったかの確認。特定のツールや MCP サーバーをこのセッションだけで無効化。プリセットごとのデフォルト能力セットの設定。無効化後にブロックされた呼び出し回数の計測 |
 | インストール | `dsh plugin --profile web add dsh-capability-panel`(その後 dsh を再起動) |
-| 要件 | dsh web プロファイル、dsh ≥ 0.1.2-alpha.4(それ以前でも動作しますが、ロード状態は degraded 表示。0.1.7 以降ではホスト API の変更に伴いプリセットフォルダを開く機能は利用不可)。`@deepseek-ai/*` の peer はすべてホストが提供 |
+| 要件 | DSH の Web UI。`0.3.0-rc.1` に対応。全対応範囲は `engines.dsh` を参照。`@deepseek-ai/*` の peer はすべてホストが提供 |
 | データ | 設定セクション: dsh 0.1.7+ ではアクティブな profile パッチ内の本プラグインエントリ自身の Config(エントリ id でアドレス)、≤ 0.1.6 では `$DSH_HOME/settings.yaml` の `capability-panel` 名前空間。統計は `$DSH_HOME/capability-panel/stats.jsonl`。loopback API `/api/capability-panel` |
 | パッケージ | npm の `dsh-capability-panel`。bundle id は `capability-panel` |
 
@@ -77,7 +77,7 @@ dsh plugin --profile web add github:pure-craft/dsh-capability-panel
 
 インストール後は dsh の再起動が必要です。
 
-DeepSeek Harness の web プロファイル(`dsh web`)、dsh ≥ 0.1.2-alpha.4 が必要です(それ以前のバージョンでもロード状態は degraded 表示で動作します)。1 つのビルドで最新の 0.1.7 まで対応。新ロースターがパスを持たないため「プリセット名からフォルダを開く」機能のみ 0.1.7+ で利用不可で、他の機能は完全に維持されます。`@deepseek-ai/*` の peer はすべてホストが提供するため、他にインストールするものはありません。
+DeepSeek Harness の Web UI（`dsh web` またはデスクトップアプリ）が必要です。DSH `0.3.0-rc.1` に対応しています。旧バージョンの対応範囲は `engines.dsh` を参照してください。ホストがプリセットのパスを提供しない場合は、名前からフォルダを開けません。`@deepseek-ai/*` の実行時依存関係はすべてホストが提供するため、別途インストールは不要です。
 
 **事前設定不要**——会話のインサイト入口はインサイトページで個別に非表示にできます。再起動後、次の場所からアクセスできます:
 

@@ -190,8 +190,19 @@ export interface SkillsService {
   get(name: string, lookup: { cwd?: string; scope?: unknown }): Promise<SkillDefinitionLike | undefined>;
 }
 
+export interface ToolSummaryLike {
+  readonly name?: unknown;
+  readonly description?: unknown;
+}
+
 export interface ToolsService {
-  schemas(scope?: unknown): Iterable<{ name?: unknown; description?: unknown }>;
+  schemas?(scope?: unknown): Iterable<ToolSummaryLike>;
+  getAll?(scope?: unknown): readonly ToolSummaryLike[];
+  // Runtime feature probes. The public getAll() lists model declarations,
+  // not the scope's contributions (in PTC those are program bindings).
+  visible?(scope?: unknown): ReadonlyMap<string, unknown>;
+  registered?(name: string, scope?: unknown): ToolSummaryLike | undefined;
+  names?(scope?: unknown): { readonly known: ReadonlySet<string>; readonly restrictable: ReadonlySet<string> };
   guard?(guard: (execution: { name?: unknown; agent?: { id?: unknown } }) => string | undefined): () => void;
 }
 
@@ -228,6 +239,11 @@ export interface SessionControllerLike {
   openWorkspacePath(request: { readonly path: string }, signal: AbortSignal): Promise<unknown>;
 }
 
+export interface McpManagerLike {
+  list(): readonly { name: string; configured: boolean; status: { state: string } }[];
+  restart(name: string): Promise<void>;
+}
+
 export interface HostServices {
   /**
    * This plugin's own cordis fiber, read for the profile entry id that 0.1.7
@@ -258,6 +274,7 @@ export interface HostServices {
    * stays undefined either way.
    */
   get(name: 'loader', strict?: boolean): LoaderLike | undefined;
+  get(name: 'mcpManager', strict?: boolean): McpManagerLike | undefined;
   get(name: 'agents', strict?: boolean): AgentsService | undefined;
   get(name: 'agentPresets', strict?: boolean): AgentPresetsService | undefined;
   get(name: 'settings', strict?: boolean): SettingsService | undefined;
@@ -266,12 +283,6 @@ export interface HostServices {
   get(name: 'tools', strict?: boolean): ToolsService | undefined;
   on(
     event: 'agent/created',
-    /**
-     * A returned promise is allowed on purpose. Cordis vetoes agent publication
-     * on a SYNCHRONOUS listener failure but only reports a rejected promise, so
-     * asynchronous work here cannot cost the user their session. The synchronous
-     * part of a listener still has to contain its own failures.
-     */
     listener: (payload: AgentCreatedPayload) => void | Promise<void>,
   ): void;
   /** Fired when a blank session's preset switch commits (never at creation). */

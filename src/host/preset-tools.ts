@@ -17,6 +17,8 @@ import type {
 import type { ToolkitSettingsAccess } from './settings-scope.js';
 import { groupMcpTools } from '../load-state.js';
 import { RESERVED_TOOL } from './reserved.js';
+import { visibleToolInventory } from './tool-inventory.js';
+import type { ToolSummary } from './tool-inventory.js';
 export { RESERVED_TOOL };
 
 function requireService<T>(service: T | undefined, message: string): T {
@@ -24,21 +26,8 @@ function requireService<T>(service: T | undefined, message: string): T {
   return service;
 }
 
-interface ToolSummary {
-  readonly name: string;
-  readonly description?: string;
-}
-
 function toolSummaries(tools: ToolsService, scope: unknown): ToolSummary[] {
-  const entries = new Map<string, ToolSummary>();
-  for (const schema of tools.schemas(scope)) {
-    if (typeof schema.name !== 'string' || schema.name === '' || entries.has(schema.name)) continue;
-    entries.set(schema.name, {
-      name: schema.name,
-      ...(typeof schema.description === 'string' ? { description: schema.description } : {}),
-    });
-  }
-  return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...visibleToolInventory(tools, scope).values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -193,10 +182,7 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
     // Global tool names tell a host-composition MCP server from a
     // preset-scoped one, the same test the session payload uses.
     const configuredServers = readConfiguredMcpServers(ctx);
-    const globalNames = new Set<string>();
-    for (const schema of tools.schemas()) {
-      if (typeof schema.name === 'string' && schema.name.startsWith('mcp__')) globalNames.add(schema.name);
-    }
+    const globalNames = visibleToolInventory(tools);
     const entries: PresetToolEntry[] = await Promise.all(presets.map(async (preset) => {
       let entries: ToolSummary[] = [];
       let skillRows: PresetSkillRow[] = [];
