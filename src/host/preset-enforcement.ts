@@ -32,6 +32,7 @@ export function registerPresetEnforcement(
 ): void {
   const lifetime = new AbortController();
   ctx.effect(() => () => { lifetime.abort(); }, 'capability-panel: enforcement lifetime');
+  const ignoreRestoreFailure = (): void => {};
   /**
    * Subscribe to `agent/created` so that NOTHING this plugin does can veto the
    * agent. Some hosts await this event before publishing the agent, so contain
@@ -47,9 +48,9 @@ export function registerPresetEnforcement(
     const overrides = sessionOverrides.overridesFor(sessionId);
     if (!hasDefaults && overrides === undefined) return undefined;
     return (async () => {
-      if (hasDefaults && defaults !== undefined) await capabilities.seed(sessionId, defaults).catch(() => undefined);
+      if (hasDefaults && defaults !== undefined) await capabilities.seed(sessionId, defaults).catch(ignoreRestoreFailure);
       if (lifetime.signal.aborted) return;
-      if (overrides !== undefined) await capabilities.restore(sessionId, overrides).catch(() => undefined);
+      if (overrides !== undefined) await capabilities.restore(sessionId, overrides).catch(ignoreRestoreFailure);
     })();
   };
 
@@ -80,7 +81,7 @@ export function registerPresetEnforcement(
           const applied = applyStoredPositions(agent);
           // Restore is best-effort; handle rejections immediately rather than
           // waiting until disposal, so one failed restore is never unhandled.
-          if (applied !== undefined) void applied.catch(() => {});
+          if (applied !== undefined) void applied.catch(ignoreRestoreFailure);
         } catch {
           // One unreadable session keeps its current masks; the rest proceed.
         }
