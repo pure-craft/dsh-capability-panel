@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadFileAddressFor, previewAddressFor, resolveInstructionFile } from '../../src/host/skill-preview.js';
@@ -40,10 +41,11 @@ describe('skill preview addresses', () => {
   it('addresses an instruction file through the host helper', async () => {
     const forFile = await loadFileAddressFor();
     expect(forFile).toBeTypeOf('function');
-    // Workspace-relative inside the session workspace, absolute outside it —
-    // the two forms the host's own skill references produce.
-    expect(previewAddressFor(forFile, 's1', '/ws', '/ws/.dsh/skills/demo/SKILL.md'))
-      .toBe('dsh-resource://file/session/s1/.dsh/skills/demo/SKILL.md');
+    // The 0.3 helper keeps an absolute path even inside the session workspace.
+    // Verify the host parser reads the double slash as part of that path.
+    const address = previewAddressFor(forFile, 's1', '/ws', '/ws/.dsh/skills/demo/SKILL.md');
+    expect(address).toBe('dsh-resource://file/session/s1//ws/.dsh/skills/demo/SKILL.md');
+    expect(parseFileAddress(address!)).toEqual({ scope: 'session', sessionId: 's1', path: '/ws/.dsh/skills/demo/SKILL.md' });
     expect(previewAddressFor(forFile, 's1', '/ws', '/home/u/.dsh/skills/demo/SKILL.md'))
       .toBe('dsh-resource://file/session/s1//home/u/.dsh/skills/demo/SKILL.md');
     // A Windows path keeps its drive colon literal, as the host's grammar says.

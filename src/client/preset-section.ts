@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { Collapsible } from '@base-ui/react/collapsible';
 import { Input } from '@base-ui/react/input';
-import { Tabs } from '@base-ui/react/tabs';
 // Same host-graph discipline as the composer panel: the Menu primitive keeps
 // the picker's popup on the theme tokens a native <select> can never reach.
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -13,6 +12,9 @@ import { disclosureRow } from './disclosure-row.js';
 import { toolRowIcon } from './row-icon.js';
 import { capabilitySwitch } from './switch.js';
 import { filterPreset } from './preset-filter.js';
+import { CliSection } from './cli-section.js';
+import { presetDisplay } from './preset-display.js';
+import type { PresetToolEntry } from '../preset-contract.js';
 import type { FilteredPreset } from './preset-filter.js';
 import {
   getPresetToolsSnapshot,
@@ -32,21 +34,10 @@ export interface PresetToolSectionProps {
   readonly t: Translate;
   readonly subscribeLocale: (listener: () => void) => () => void;
   readonly getLocaleSnapshot: () => { readonly active: string; readonly revision: number };
+  readonly embedded?: boolean;
 }
 
-/** The category the kind switcher narrows to; `all` shows every part. */
-type SegmentedKind = 'all' | 'skills' | 'mcp' | 'system';
-
-/** The 0.1.7 design-system SegmentedControl, as far as this panel reads it. */
-type SegmentedControlComponent = (props: {
-  id: string;
-  value: SegmentedKind;
-  options: readonly { value: SegmentedKind; label: string; disabled?: boolean; title?: string }[];
-  onChange: (next: SegmentedKind) => void;
-  label: string;
-  disabled?: boolean;
-  className?: string;
-}) => React.ReactElement;
+type CapabilityKind = 'skills' | 'cli' | 'mcp' | 'system';
 
 /** Middle ellipsis for long path labels; the full path stays in the tooltip. */
 const ellipsizeMiddle = (text: string, max = 56): string => {
@@ -554,29 +545,33 @@ function ServerCard(props: {
  */
 function PresetPicker(props: {
   readonly t: Translate;
-  readonly presets: readonly { id: string; name: string }[];
+  readonly presets: readonly PresetToolEntry[];
   readonly selectedId: string | null;
   readonly selectedName: string;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }): React.ReactElement {
   const { t } = props;
+  const ModeIcon = (primitives as { IconAgentPresetOutlineRegular?: typeof IconChevronDown }).IconAgentPresetOutlineRegular;
   return React.createElement(
     Menu,
     {
       open: props.open,
+      align: 'start',
+      portal: true,
       anchor: React.createElement(
         'button',
         {
           type: 'button',
-          className: 'ci-preset-picker-trigger',
+          className: 'ci-preset-picker-trigger ci-preset-mode-trigger',
           // Menu renders role="menu"; the visible text is the current
           // value, so name the trigger explicitly.
           'aria-haspopup': 'menu',
           'aria-expanded': props.open,
-          'aria-label': t('preset.choose'),
+          'aria-label': t('preset.choose', { name: props.selectedName }),
           onClick: () => { props.onOpenChange(!props.open); },
         },
+        ModeIcon === undefined ? null : React.createElement('span', { className: 'ci-preset-mode-icon', 'aria-hidden': true }, React.createElement(ModeIcon, { size: 16 })),
         React.createElement('span', { className: 'ci-preset-picker-name' }, props.selectedName),
         React.createElement(
           'span',
@@ -584,7 +579,12 @@ function PresetPicker(props: {
           React.createElement(IconChevronDown, { size: 14 }),
         ),
       ),
-      items: props.presets.map((preset) => ({ id: preset.id, label: preset.name })),
+      items: props.presets.map((preset) => {
+        const text = presetDisplay(preset, t);
+        return { id: preset.id, label: React.createElement('span', { className: 'ci-preset-mode-item' },
+          React.createElement('span', { className: 'ci-preset-mode-name' }, text.name),
+          React.createElement('span', { className: 'ci-preset-mode-description' }, text.description ?? t('preset.noDescription'))) };
+      }),
       ...(props.selectedId === null ? {} : { selectedId: props.selectedId }),
       onSelect: (id: string) => { selectPreset(id); props.onOpenChange(false); },
       onClose: () => { props.onOpenChange(false); },
@@ -592,62 +592,25 @@ function PresetPicker(props: {
   );
 }
 
-/**
- * The kind switcher: the design system's SegmentedControl on 0.1.7+ (the
- * same in-page mode switch the models settings page uses), the local
- * compact tabs on older hosts. Same three categories plus "all" — this
- * panel is wide enough to show every part at once, so "all" is the useful
- * default and the switcher narrows it.
- */
-function KindTabs(props: {
+function CategoryFilter({ t, kind, counts, onChange }: {
   readonly t: Translate;
-  readonly kind: SegmentedKind;
-  readonly counts: { skills: number; mcp: number; systemTools: number };
-  readonly onChange: (kind: SegmentedKind) => void;
+  readonly kind: CapabilityKind;
+  readonly counts: Record<Exclude<CapabilityKind, 'cli'>, number>;
+  readonly onChange: (kind: CapabilityKind) => void;
 }): React.ReactElement {
-  const { t, kind, counts } = props;
-  const options: readonly { value: SegmentedKind; label: string }[] = [
-    { value: 'all', label: t('tab.all') },
-    { value: 'skills', label: `${t('tab.skills')} ${counts.skills}` },
-    { value: 'mcp', label: `${t('tab.mcp')} ${counts.mcp}` },
-    { value: 'system', label: `${t('tab.system')} ${counts.systemTools}` },
-  ];
-  const Segmented = (primitives as unknown as { SegmentedControl?: SegmentedControlComponent }).SegmentedControl;
-  if (Segmented !== undefined) {
-    return React.createElement(Segmented, {
-      id: 'ci-preset-kinds',
-      label: t('preset.kindAria'),
-      value: kind,
-      options,
-      onChange: props.onChange,
-    });
-  }
-  return React.createElement(
-    Tabs.Root,
-    { value: kind, onValueChange: (value: string) => { props.onChange(value as SegmentedKind); }, className: 'ci-preset-kinds' },
-    React.createElement(
-      Tabs.List,
-      { 'aria-label': t('preset.kindAria'), className: 'ci-tabs' },
-      ...options.map((option) =>
-        React.createElement(
-          Tabs.Tab,
-          {
-            key: option.value,
-            value: option.value,
-            className: 'ci-tab',
-            ...(option.value === 'system' ? { 'aria-label': t('tab.system.aria', { count: counts.systemTools }) } : {}),
-          },
-          option.label,
-        ),
-      ),
-    ),
+  return React.createElement('div', { className: 'ci-category-filter', role: 'group', 'aria-label': t('preset.kindAria') },
+    ...(['skills', 'cli', 'mcp', 'system'] as const).map((value) => React.createElement('button', {
+      key: value,
+      type: 'button',
+      'aria-pressed': value === kind,
+      onClick: () => { onChange(value); },
+    }, t(`tab.${value}`), value === 'cli' ? null : React.createElement('span', { className: 'ci-category-count' }, counts[value]))),
   );
 }
 
 /**
  * Settings-side twin of the composer panel, laid out as the host plugin
- * inventory page is: a filter row with the preset picker, a kind switcher
- * that owns category filtering and counts, then capability CARDS in one
+ * inventory page is: a filter row with search, preset and category, then capability cards in one
  * flow — one framed box per entry with its switch on the head row, a
  * clamped description preview, and the full text on expand. Source
  * grouping stays: two scopes of one feature should not feel like two
@@ -656,12 +619,12 @@ function KindTabs(props: {
  */
 export function PresetToolSection(props: PresetToolSectionProps): React.ReactElement {
   const { t } = props;
-  const state = React.useSyncExternalStore(subscribePresetTools, getPresetToolsSnapshot);
-  React.useSyncExternalStore(props.subscribeLocale, props.getLocaleSnapshot);
+  const state = React.useSyncExternalStore(subscribePresetTools, getPresetToolsSnapshot, getPresetToolsSnapshot);
+  React.useSyncExternalStore(props.subscribeLocale, props.getLocaleSnapshot, props.getLocaleSnapshot);
   React.useEffect(() => { void loadPresetTools(); }, []);
   const [query, setQuery] = React.useState('');
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
-  const [kind, setKind] = React.useState<SegmentedKind>('all');
+  const [kind, setKind] = React.useState<CapabilityKind>('skills');
   // The preset picker's popup is owner-controlled like every Menu consumer.
   const [pickerOpen, setPickerOpen] = React.useState(false);
   // Which server is mid-reconnect: its button spins and disables until the
@@ -669,8 +632,19 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
   const [reconnecting, setReconnecting] = React.useState<string | null>(null);
 
   const selected = state.payload?.presets.find((preset) => preset.id === state.selectedId);
+  const selectedText = selected === undefined ? undefined : presetDisplay(selected, t);
   const filtering = query.trim() !== '';
   const view: FilteredPreset | null = selected === undefined ? null : filterPreset(selected, query);
+  const counts = {
+    skills: selected?.skills.length ?? 0,
+    mcp: selected?.mcp.length ?? 0,
+    system: selected?.systemTools.length ?? 0,
+  };
+  const shown = {
+    skills: view?.skills.length ?? 0,
+    mcp: view?.mcp.length ?? 0,
+    system: view?.systemTools.length ?? 0,
+  };
   const writable = state.payload?.writable === true;
   const locked = state.loading || !writable;
 
@@ -683,6 +657,7 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
   };
 
   const body = (): React.ReactElement | null => {
+    if (kind === 'cli') return null;
     if (selected === undefined || view === null) return React.createElement('p', null, t('preset.empty'));
     if (selected.broken !== undefined) {
       return React.createElement(
@@ -691,21 +666,15 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
         t('preset.broken', { reason: selected.broken }),
       );
     }
-    if (view.total === 0) {
+    if (shown[kind] === 0) {
       return React.createElement('p', null, filtering ? t('empty.match') : t('preset.noTools'));
     }
-    // Three categories in one flow, sequenced skills → MCP → system tools:
-    // the kind switcher above already owns category filtering and counts,
-    // so a second collapsible layer would only repeat it. Skills and MCP
-    // keep their source dividers; system tools are one uniform tail.
     const grids: React.ReactElement[] = [];
-    const grid = (key: 'skills' | 'mcp' | 'system', cards: readonly React.ReactElement[]): void => {
-      if (kind !== 'all' && kind !== key) return;
-      if (cards.length === 0) return;
+    const grid = (key: CapabilityKind, cards: readonly React.ReactElement[]): void => {
       grids.push(React.createElement('ul', { key, className: 'ci-cap-cards' }, ...cards));
     };
 
-    grid(
+    if (kind === 'skills') grid(
       'skills',
       groupBy(view.skills, (skill) => skill.group ?? skill.source ?? 'unknown').flatMap(([groupKey, items], i) => [
         React.createElement(SourceDivider, { key: `source:${groupKey}`, t, groupKey, items, first: i === 0 }),
@@ -724,7 +693,7 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
         ),
       ]),
     );
-    grid(
+    if (kind === 'mcp') grid(
       'mcp',
       groupBy(view.mcp, (server) => server.source === undefined || server.source === 'host' ? 'host' : `preset:${server.source}`).flatMap(([groupKey, items], i) => [
         React.createElement(SourceDivider, { key: `source:${groupKey}`, t, groupKey, items, first: i === 0 }),
@@ -748,8 +717,8 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
         ),
       ]),
     );
-    grid(
-      'system',
+    if (kind === 'system') grid(
+      kind,
       view.systemTools.map((tool) =>
         React.createElement(ToolCard, {
           key: tool.name,
@@ -765,19 +734,14 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
         }),
       ),
     );
-    // Narrowing to a category that this preset has nothing in is a normal
-    // outcome, not an error: say so rather than render an empty panel.
-    if (grids.length === 0) {
-      return React.createElement('p', null, filtering ? t('empty.match') : t('preset.noTools'));
-    }
     return React.createElement(React.Fragment, null, ...grids);
   };
 
   return React.createElement(
     'div',
     { className: 'ci-preset-section' },
-    React.createElement('h2', { className: 'ci-settings-title' }, t('preset.title')),
-    React.createElement('p', { className: 'ci-settings-intro' }, t('preset.intro')),
+    props.embedded === true ? null : React.createElement('h2', { className: 'ci-settings-title' }, t('preset.title')),
+    state.payload === null ? React.createElement('p', { className: 'ci-settings-intro' }, t('preset.intro')) : null,
     state.error === null
       ? null
       : React.createElement('p', { role: 'alert', style: { color: TOK.error } }, t('status.error', { error: state.error })),
@@ -794,53 +758,51 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
             : React.createElement('p', { role: 'note', className: 'ci-settings-note' }, t('preset.readonly')),
           React.createElement(
             'div',
-            { className: 'ci-preset-toolbar' },
-            // The host inventory page's search row: the magnifier lives inside
-            // the field (pinned at left 12px), the input takes the full width.
-            React.createElement(
-              'div',
-              { className: 'ci-search' },
-              React.createElement(IconSearch, { size: 14 }),
-              React.createElement(Input, {
-                className: 'ci-filter ci-preset-filter',
-                value: query,
-                placeholder: t('filter.placeholder'),
-                'aria-label': t('filter.aria'),
-                autoComplete: 'off',
-                spellCheck: false,
-                name: 'ci-preset-filter',
-                onChange: (event: { target: { value: string } }) => { setQuery(event.target.value); },
-                onKeyDown: (event: { key: string }) => { if (event.key === 'Escape' && filtering) setQuery(''); },
-              }),
-            ),
-            React.createElement(PresetPicker, {
-              t,
-              presets: state.payload.presets,
-              selectedId: state.selectedId,
-              selectedName: selected?.name ?? '',
-              open: pickerOpen,
-              onOpenChange: setPickerOpen,
-            }),
+            { className: 'ci-preset-controls' },
+            React.createElement('div', { className: 'ci-preset-context' },
+              React.createElement('div', { className: 'ci-preset-context-heading' },
+                React.createElement('h2', null, t('preset.defaults')),
+                selectedText === undefined ? null : React.createElement(PresetPicker, {
+                  t,
+                  presets: state.payload.presets,
+                  selectedId: state.selectedId,
+                  selectedName: selectedText.name,
+                  open: pickerOpen,
+                  onOpenChange: setPickerOpen,
+                })),
+              React.createElement('p', { className: 'ci-settings-description' }, selectedText?.description ?? t('preset.intro'))),
+            React.createElement('div', { className: 'ci-preset-toolbar' },
+              selected === undefined ? null : React.createElement(CategoryFilter, { t, kind, counts, onChange: setKind }),
+              React.createElement('div', { className: 'ci-search' },
+                React.createElement(IconSearch, { size: 14 }),
+                React.createElement(Input, {
+                  className: 'ci-filter ci-preset-filter',
+                  value: query,
+                  placeholder: t('filter.placeholder'),
+                  'aria-label': t('filter.aria'),
+                  autoComplete: 'off',
+                  spellCheck: false,
+                  name: 'ci-preset-filter',
+                  onChange: (event: { target: { value: string } }) => { setQuery(event.target.value); },
+                  onKeyDown: (event: { key: string }) => { if (event.key === 'Escape' && filtering) setQuery(''); },
+                }))),
           ),
-          selected === undefined
-            ? null
-            : React.createElement(KindTabs, {
-              t,
-              kind,
-              counts: { skills: selected.skills.length, mcp: selected.mcp.length, systemTools: selected.systemTools.length },
-              onChange: setKind,
-            }),
-          selected?.description === undefined
-            ? null
-            : React.createElement('p', { className: 'ci-settings-description' }, selected.description),
-          view === null || !filtering
+          kind === 'cli' || view === null || !filtering
             ? null
             : React.createElement(
                 'p',
                 { 'aria-live': 'polite', className: 'ci-settings-description' },
-                t('filter.count', { shown: view.total, total: selected === undefined ? 0 : selected.skills.length + selected.mcp.length + selected.systemTools.length }),
+                t('filter.count', { shown: shown[kind], total: counts[kind] }),
               ),
           body(),
+          React.createElement(CliSection, {
+            t,
+            active: kind === 'cli',
+            query,
+            presetId: selected?.id,
+            presetName: selectedText?.name,
+            writable,
+          }),
         ),
   );
 }

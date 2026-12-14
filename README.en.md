@@ -39,7 +39,8 @@ This plugin turns both into one panel at the right of the composer.
 
 > **DSH core limitation:** `tools.restrict()` currently removes inherited tools from model-visible schemas but cannot remove tools registered on the agent itself. When an agent-owned tool is turned off, its definition still occupies model request context. The plugin guards execution and tells the model not to call it, but cannot promise schema removal until DSH provides an opt-in core API. This is tracked separately in [Issue #14](https://github.com/pure-craft/dsh-capability-panel/issues/14).
 
-- **Preset defaults.** Settings → Capability Panel stores the default capability set per agent preset; sessions created or resumed afterward inherit it. The same card interaction as the host’s built-in plugin page: the whole upper block of a card expands on click, switches stay at the card foot, All / Skills / MCP / Tools category switching, source grouping — a preset default is a starting point the session can still override.
+- **Preset defaults.** Left navigation → Capability Panel stores defaults per agent preset. Sessions can override these defaults. Shell and terminal tools are under Tools.
+- **CLI usage registry.** In the CLI tab, enter a command name and usage notes, then save. Enable the entry for each preset that should receive the notes as agent context. Registration does not check whether commands are installed, install or run them, or grant tool permissions. Do not put passwords or tokens in usage notes: the notes are sent to the model.
 - **MCP grouped by server.** Two hundred tools behind two servers stay scannable: collapse to one row per server, flip the whole server in one write.
 - **Offline servers stay listed.** An MCP server declared in the host composition but currently registering no tools (a local on-demand service that isn't running) still gets a row — marked honestly as "no tools registered", showing the positions already stored off for it, with a **Reload** button that retries the connection now. Late-registered tools also pick up the session's stored defaults automatically.
 - **Grouped by source.** Skills and MCP servers cluster under labeled divider rules: preset-bundled entries name the preset they came from; everything else shows its real directory (`~/.dsh/skills`, project-relative paths, middle-ellipsized when long) — "where did this skill come from" is answered at a glance.
@@ -50,11 +51,10 @@ This plugin turns both into one panel at the right of the composer.
 
 ## Tool insights (MVP)
 
-- **A separate entry.** Tool insights in the conversation composer defaults to the current workspace; **Left navigation → Tool insights** works without a session and opens the global view. Switch workspace/global scope, preset views, and Tools/Skills categories. Unused first is the default; count rankings have small bars. There is no daily trend view.
+- **On-demand usage statistics.** The conversation shortcut defaults to the current workspace; **Left navigation → Capability Panel → Usage statistics** opens the global view without a session. Switch workspace/global scope, preset views, and Tools/Skills categories. Unused first is the default; count rankings have small bars. There is no daily trend view.
 - **Statistics scope is not switch scope.** Insight switches reuse the existing session capability operation: they affect future calls in the current session only, never preset or global capability configuration. A specific preset filter displays recorded usage read-only rather than treating another preset's statistics as the current session's inventory. Without a session, capabilities cannot be disabled. Nothing is disabled automatically.
 - **Missing does not mean zero.** Only observed records are covered. Incomplete historical coverage shows an insufficient-data notice, and an absent record is not automatically classified as unused. Persisted historical indexes are usage-count lower bounds; after a host restart, logs must be revalidated before coverage can be considered complete again. They cannot establish that a capability was never used.
 - **History indexing is manual.** Click **Index historical sessions** to process at most 2000 events and visit 20 sessions per batch, with a remaining-session count. Click again to continue when needed; opening the page never triggers an automatic full-history scan.
-- **Hide the entry independently.** **Show tool insights entry** changes only the conversation entry's visibility, not usage collection. Insights remain accessible in the left navigation when the entry is hidden.
 
 ## Production-grade by default
 
@@ -83,10 +83,10 @@ Restart dsh for the install to take effect.
 
 Requires the DeepSeek Harness web UI (`dsh web` or the desktop app). DSH `0.3.0-rc.1` is supported; see `engines.dsh` for older compatible versions. Opening a preset folder by name is unavailable if the host does not provide its path. The host provides all `@deepseek-ai/*` runtime dependencies; there is nothing else to install.
 
-**No setup required** — the tool insights composer entry can be hidden independently on the insights page. After the restart, access the plugin from:
+**No setup required.** After the restart, access the plugin from:
 
 - the **panel icon** at the right of any conversation's composer — that opens the session panel
-- **Settings → Capability Panel** — the per-preset default capabilities
+- **Left navigation → Capability Panel** — per-preset defaults and global usage statistics
 
 `--profile web` is the profile your `dsh web` GUI already uses, so the command applies verbatim. You can also search "capability panel" in the marketplace UI for a one-click install. Uninstall with `dsh plugin --profile web remove dsh-capability-panel`; settings and stats stay in `$DSH_HOME` (see "Where data lives").
 
@@ -104,9 +104,7 @@ Open any conversation and click the panel icon at the right of the composer; the
 
 `run_code` is the reserved Code Mode transport — the registry forbids masking it, so its switch is locked on.
 
-Two scopes, same switches: **the composer panel** is bound to the session in front of you (and restored with it after a restart); **Settings → Capability Panel** decides what every later session starts from. Preset defaults are read when a session agent is created; plugin mounting or reloading also restores defaults and saved session switches for existing agents, with session switches taking precedence. Editing defaults does not immediately change running agents or rewrite preset files.
-
-![Settings → Capability Panel: per-preset default capabilities](docs/images/panel-settings.png)
+Two scopes, same switches: **the composer panel** is bound to the session in front of you (and restored with it after a restart); **Left navigation → Capability Panel** decides what every later session starts from. Preset defaults are read when a session agent is created; plugin mounting or reloading also restores defaults and saved session switches for existing agents, with session switches taking precedence. Editing defaults does not immediately change running agents or rewrite preset files.
 
 ## How it works
 

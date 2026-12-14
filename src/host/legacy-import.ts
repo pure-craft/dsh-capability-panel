@@ -91,17 +91,25 @@ export async function recoverLegacyToolkitSection(
   const legacy = readLegacyToolkitSection(join(dir, 'settings.yaml.imported'));
   if (legacy === undefined) return 'skipped:no-imported-section';
   if (isEmptySection(legacy)) return 'skipped:legacy-section-empty';
-  const scope = access.scope();
-  if (scope === undefined) return 'skipped:no-scope';
-  if (!isEmptySection(scope.get())) return 'skipped:section-not-empty';
-  try {
-    await scope.replace(legacy);
-  } catch {
-    // 写入失败（条目尚未可配置、服务正重载……）：保持搁浅现状，不做无谓重试——
-    // 区段仍为空，下次启动会自然再试一次。
-    return 'skipped:write-failed';
-  }
-  return 'seeded';
+  return access.serialize(async () => {
+    if (isDisposed()) return 'skipped:disposed';
+    const scope = access.scope();
+    if (scope === undefined) return 'skipped:no-scope';
+    const stored = scope.get();
+    if (!isEmptySection(stored)) return 'skipped:section-not-empty';
+    try {
+      await scope.replace({
+        ...stored,
+        presets: legacy.presets,
+        presetSkills: legacy.presetSkills,
+        sessions: legacy.sessions,
+      });
+    } catch {
+      // 写入失败（条目尚未可配置、服务正重载……）：保持搁浅现状，不做无谓重试。
+      return 'skipped:write-failed';
+    }
+    return 'seeded';
+  });
 }
 
 /**

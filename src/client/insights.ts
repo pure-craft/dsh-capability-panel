@@ -14,7 +14,6 @@ export interface InsightsSectionProps {
   readonly initialScope?: 'workspace' | 'global';
   readonly subscribeLocale: (listener: () => void) => () => void;
   readonly getLocaleSnapshot: () => { readonly active: string; readonly revision: number };
-  readonly onEntryChange?: (visible: boolean) => void;
 }
 
 /** The same Menu and trigger geometry used by the preset settings picker. */
@@ -50,15 +49,13 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [revision, setRevision] = React.useState(0);
-  const [entry, setEntry] = React.useState<boolean | null>(null);
-  const [writing, setWriting] = React.useState(false);
   const [backfilling, setBackfilling] = React.useState(false);
   const [backfillNote, setBackfillNote] = React.useState<string | null>(null);
   const generation = React.useRef(0);
   const actionGeneration = React.useRef(0);
   React.useEffect(() => {
     actionGeneration.current += 1;
-    setWriting(false); setBackfilling(false); setBackfillNote(null);
+    setBackfilling(false); setBackfillNote(null);
     return () => { actionGeneration.current += 1; };
   }, [props.sessionId, scope, preset]);
 
@@ -75,21 +72,6 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   }, [props.sessionId, effectiveScope, preset, revision]);
 
   React.useEffect(() => { if (props.sessionId !== undefined) void refresh(props.sessionId); }, [props.sessionId]);
-  React.useEffect(() => {
-    let active = true;
-    void getJson('/api/capability-panel/insights/preferences').then((value) => {
-      if (active && value !== null && typeof value === 'object' && 'insightsEntry' in value && typeof value.insightsEntry === 'boolean') setEntry(value.insightsEntry);
-    }).catch((reason: unknown) => { if (active) setError(String(reason)); });
-    return () => { active = false; };
-  }, []);
-
-  const writeEntry = (visible: boolean) => {
-    const mine = actionGeneration.current;
-    setWriting(true);
-    void getJson('/api/capability-panel/insights/preferences', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ insightsEntry: visible }) }).then(() => {
-      if (mine === actionGeneration.current) { setEntry(visible); props.onEntryChange?.(visible); }
-    }).catch((reason: unknown) => { if (mine === actionGeneration.current) setError(String(reason)); }).finally(() => { if (mine === actionGeneration.current) setWriting(false); });
-  };
   const backfill = () => {
     const mine = actionGeneration.current;
     setBackfilling(true); setError(null);
@@ -105,6 +87,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   // A preset-filtered result is not the current session's inventory. Do not
   // invent zero counts or expose session switches for that distinct population.
   const inventory = props.sessionId !== undefined && session.payload?.sessionId === props.sessionId && preset === '' ? session.payload : null;
+  const visibleError = error ?? (props.sessionId !== undefined && preset === '' ? session.error : null);
   const rows = payload === null ? [] : insightRows(payload, inventory, category, order);
   const maximum = Math.max(0, ...rows.map((row) => row.count ?? 0));
   const presetOptions = [{ id: '', label: text('allPresets') }, ...(payload?.presets ?? []).filter((item) => item.presetId !== null).map((item) => ({ id: item.presetId!, label: item.presetId! }))];
@@ -112,7 +95,6 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   return h('section', { className: 'ci-preset-section', 'aria-label': text('title') },
     h('h2', { className: 'ci-settings-title' }, text('title')),
     h('p', { className: 'ci-settings-intro' }, text('intro')),
-    h('div', { className: 'ci-insights-toolbar' }, h('span', { className: 'ci-insights-message' }, text('entry')), capabilitySwitch({ checked: entry === true, disabled: entry === null, busy: writing, label: text('entry'), onCheckedChange: writeEntry })),
     h('div', { className: 'ci-insights-controls' },
       h(Picker, { label: text('scope'), value: effectiveScope, options: props.sessionId === undefined ? [{ id: 'global', label: text('global') }] : [{ id: 'workspace', label: text('workspace') }, { id: 'global', label: text('global') }], onChange: (next: string) => { setScope(next as 'workspace' | 'global'); } }),
       h(Picker, { label: text('preset'), value: preset, options: presetOptions, onChange: setPreset }),
@@ -124,7 +106,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
     h('p', { className: 'ci-insights-message' }, text('coverage')),
     payload !== null && (!payload.coverage.complete || payload.coverage.unknown) ? h('p', { className: 'ci-settings-note', role: 'status' }, text('insufficient')) : null,
     loading ? h('p', { className: 'ci-insights-message', role: 'status' }, text('loading')) : null,
-    error !== null || session.error !== null ? h('p', { className: 'ci-insights-message ci-insights-error', role: 'alert' }, text('error'), ' ', error ?? session.error) : null,
+    visibleError !== null ? h('p', { className: 'ci-insights-message ci-insights-error', role: 'alert' }, text('error'), ' ', visibleError) : null,
     backfillNote === null ? null : h('p', { className: 'ci-insights-message', role: 'status' }, backfillNote),
     ...(payload?.warnings ?? []).map((warning, index) => h('p', { key: index, className: 'ci-insights-message', role: 'status' }, warning)),
     payload !== null && rows.length === 0 ? h('p', { className: 'ci-insights-message' }, text('empty')) : null,

@@ -64,7 +64,7 @@ describe('insights localized host-aligned UI', () => {
     expect(INSIGHTS_CSS).toContain('--dsw-alias-label-primary');
     // Static CSS guard only: tolerate formatting and leave actual layout to
     // browser verification rather than locking a typography serialization.
-    expect(INSIGHTS_CSS).not.toMatch(/overflow(?:-y)?\s*:\s*(?:auto|scroll)\b/i);
+    expect(INSIGHTS_CSS.replace(/\.ci-capability-page\{[^}]*\}/, '')).not.toMatch(/overflow(?:-y)?\s*:\s*(?:auto|scroll)\b/i);
     expect(INSIGHTS_CSS).not.toMatch(/flex\s*:\s*1\s+1\s+0(?:px|%)?\s*(?:;|})/i);
   });
 });

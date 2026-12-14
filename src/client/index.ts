@@ -31,7 +31,7 @@ import { LOCALE_NS, registerLocale } from './locale.js';
 import type { LocaleService } from './locale.js';
 import { PANEL_CSS, TOK } from './styles.js';
 import { capabilitySwitch } from './switch.js';
-import { PresetToolSection } from './preset-section.js';
+import { CapabilityPage } from './capability-page.js';
 import { resetPresetTools } from './preset-store.js';
 import { openPreviewResource } from './preview.js';
 import { InsightsSection, INSIGHTS_CSS } from './insights.js';
@@ -201,26 +201,18 @@ export function apply(ctx: SlotContext): void {
     h('path', { d: 'M511.6 76.3C264.3 76.2 64 276.4 64 523.5 64 718.9 189.3 885 363.8 946c23.5 5.9 19.9-10.8 19.9-22.2v-77.5c-135.7 15.9-141.2-73.9-150.3-88.9C215 726 171.5 718 184.5 703c30.9-15.9 62.4 4 98.9 57.9 26.4 39.1 77.9 32.5 104 26 5.7-23.5 17.9-44.5 34.7-60.8-140.6-25.2-199.2-111-199.2-213 0-49.5 16.3-95 48.3-131.7-20.4-60.5 1.9-112.3 4.9-120 58.1-5.2 118.5 41.6 123.2 45.3 33-8.9 70.7-13.6 112.9-13.6 42.4 0 80.2 4.9 113.5 13.9 11.3-8.6 67.3-48.8 121.3-43.9 2.9 7.7 24.7 58.3 5.5 118 32.4 36.8 48.9 82.7 48.9 132.3 0 102.2-59 188.1-200 212.9 23.5 23.2 38.1 55.4 38.1 91v112.5c0.8 9 0 17.9 15 17.9 177.1-59.7 304.6-227 304.6-424.1 0-247.2-200.4-447.3-447.5-447.3z' }),
   );
 
-  ctx.slots.inject('settings.section', () =>
-    ctx.slots.register(
-      { name: 'settings.section', id: 'capability-panel', order: 25, label: () => t('preset.nav') },
-      () => h(PresetToolSection, { t, subscribeLocale, getLocaleSnapshot }),
-    ),
-  );
-
   // The sidebar owns navigation, labels, selected state and icon sizing.
   // Keep this entry available so a hidden composer shortcut can be restored.
   ctx.slots.inject('sidebar.panellist', () =>
     ctx.slots.register(
-      { name: 'sidebar.panellist', id: 'capability-panel-insights', order: 21, label: () => insightsText(ctx.locale.getSnapshot().active, 'title') },
+      { name: 'sidebar.panellist', id: 'capability-panel-insights', order: 21, label: () => t('preset.nav') },
       (props: { size: number }) => h(IconSliders, { size: props.size }),
     ),
   );
   ctx.slots.inject('main', () =>
     ctx.slots.register(
       { name: 'main', key: 'capability-panel-insights' },
-      () => h('div', { style: { height: '100%', overflow: 'auto', padding: '24px', boxSizing: 'border-box' } },
-        h(InsightsSection, { initialScope: 'global', subscribeLocale, getLocaleSnapshot })),
+      () => h(CapabilityPage, { t, subscribeLocale, getLocaleSnapshot }),
     ),
   );
 
@@ -237,15 +229,6 @@ export function apply(ctx: SlotContext): void {
       const [query, setQuery] = react.useState('');
       const [tab, setTab] = react.useState('skills');
       const [showInsights, setShowInsights] = react.useState(false);
-      const [insightsEntry, setInsightsEntry] = react.useState(true);
-      react.useEffect(() => {
-        let active = true;
-        if (snap.open) void fetch(`${ROUTE}/insights/preferences`, { credentials: 'same-origin' })
-          .then(async response => { if (!response.ok) return; const value: unknown = await response.json();
-            if (active && value !== null && typeof value === 'object' && 'insightsEntry' in value && typeof value.insightsEntry === 'boolean') setInsightsEntry(value.insightsEntry);
-          }).catch(() => {});
-        return () => { active = false; };
-      }, [snap.open]);
       react.useEffect(() => { setShowInsights(false); }, [props.sessionId]);
       // Which server is mid-reconnect: its button spins and disables until the
       // request settles, so a click reads as "starting" not "nothing happened".
@@ -1027,7 +1010,7 @@ export function apply(ctx: SlotContext): void {
                   },
                 },
 
-              showInsights ? h(InsightsSection, { sessionId: props.sessionId, subscribeLocale, getLocaleSnapshot, onEntryChange: setInsightsEntry }) : h(React.Fragment, {},
+               showInsights ? h(InsightsSection, { sessionId: props.sessionId, subscribeLocale, getLocaleSnapshot }) : h(React.Fragment, {},
               // Header: the filter is always one keystroke away — opening the
               // panel lands focus in this input (first focusable in the popup),
               // so no toggle stands between the user and narrowing the list.
@@ -1154,11 +1137,11 @@ export function apply(ctx: SlotContext): void {
                     borderTop: '0.5px solid var(--dsw-alias-border-l2, rgba(0,0,0,.1))',
                   },
                 },
-                insightsEntry || showInsights ? h('button', {
+                 h('button', {
                   type: 'button', className: 'ci-feedback-link',
                   style: { marginRight: 'auto', border: 'none', background: 'transparent', font: 'inherit', cursor: 'pointer' },
                   onClick: () => { setShowInsights(value => !value); },
-                }, showInsights ? t('preset.nav') : insightsText(ctx.locale.getSnapshot().active, 'title')) : null,
+                 }, showInsights ? t('preset.nav') : insightsText(ctx.locale.getSnapshot().active, 'title')),
                 h('a', {
                   href: FEEDBACK_URL,
                   target: '_blank',

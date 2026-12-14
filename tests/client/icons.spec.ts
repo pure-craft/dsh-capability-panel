@@ -81,7 +81,7 @@ describe('resolved icon constants', () => {
   //  - legacy: the frozen 0.1.5-alpha.1 list, since 0.2.x dropped those names.
   it('pins both name generations against the export list that really ships them', () => {
     const require = createRequire(import.meta.url);
-    const entry = require.resolve('@deepseek-ai/dsh-client-ui-primitives');
+    const entry = require.resolve('@deepseek-ai/dsh-client-ui-primitives/client');
     const source = readFileSync(entry, 'utf8');
     const legacyExports = frozenLegacyIconExports();
     for (const [name, pair] of Object.entries(ICON_NAME_PAIRS)) {

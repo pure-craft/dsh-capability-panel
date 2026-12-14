@@ -44,6 +44,13 @@ describe('preset skill provenance fields', () => {
   });
 });
 
+it('preserves the unnamed marker without requiring it on older payloads', () => {
+  const payload = basePayload();
+  const row = payload.presets[0]!;
+  expect(parsePresetToolPayload(payload)?.presets[0]).not.toHaveProperty('unnamed');
+  expect(parsePresetToolPayload({ ...payload, presets: [{ ...row, unnamed: true }] })?.presets[0]?.unnamed).toBe(true);
+});
+
 describe('preset MCP server offline fields', () => {
   const base = { server: 'x', enabled: false, tools: [] };
 

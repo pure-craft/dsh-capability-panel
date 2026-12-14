@@ -1,6 +1,13 @@
 /** Settings/row geometry reuses the existing host-aligned panel classes. */
 export const INSIGHTS_CSS = [
-  '.ci-insights-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px}',
+  '.ci-capability-page{height:100%;min-width:0;overflow:auto;box-sizing:border-box;padding:clamp(12px,2.5vw,32px);display:flex;flex-direction:column;gap:20px}',
+  '.ci-capability-page>*{width:100%;max-width:1440px;min-width:0;flex-shrink:0;margin-inline:auto}',
+  '.ci-capability-page>h1{overflow-wrap:anywhere}',
+  '.ci-capability-tabs{display:inline-flex;max-width:100%;box-sizing:border-box}',
+  '.ci-capability-tabs .ci-tab{flex:0 1 auto;min-height:36px;height:auto;padding:6px 14px;line-height:1.35;overflow-wrap:anywhere}',
+  '.ci-capability-tabs .ci-tab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:-2px}',
+  '.ci-capability-content{margin-top:18px;min-width:0}',
+  '.ci-capability-content>.ci-preset-section{max-width:none}',
   '.ci-insights-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}',
   '.ci-insights-control{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}',
   '.ci-insights-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}',

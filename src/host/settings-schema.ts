@@ -1,4 +1,5 @@
 import z from '@deepseek-ai/schemastery';
+import { decodeCliDocument } from '../cli-wire.js';
 import type { ToolkitSettings } from './types.js';
 
 /**
@@ -53,6 +54,16 @@ const SessionOverrideSchema = z.object({
   systemTools: z.dict(z.boolean()).default({}),
 });
 
+const CliDocumentSchema = z.object({
+  entries: z.array(z.object({
+    id: z.string().required(),
+    name: z.string().required(),
+    usage: z.string().required(),
+    presetIds: z.array(z.string()).required(),
+  })).default([]),
+  revision: z.string().default('0'),
+});
+
 /**
  * This plugin's Config: the live half of its persisted state.
  *
@@ -63,6 +74,7 @@ const SessionOverrideSchema = z.object({
  * guard, while with them the access layer can hand back a complete section.
  */
 export const ToolkitSettingsSchema: Schemastery = z.object({
+  cli: volatileField(CliDocumentSchema),
   insightsEntry: volatileField(z.boolean().default(true)),
   presets: volatileField(z.dict(z.array(z.string())).default({})),
   presetSkills: volatileField(z.dict(z.array(z.string())).default({})),
@@ -78,6 +90,7 @@ export const ToolkitSettingsSchema: Schemastery = z.object({
  * `z.object` infers out of this module's public surface.
  */
 export const ToolkitSettingsSchemaShape: unknown = z.object({
+  cli: CliDocumentSchema,
   insightsEntry: z.boolean().default(true),
   presets: z.dict(z.array(z.string())).default({}),
   presetSkills: z.dict(z.array(z.string())).default({}),
@@ -99,10 +112,21 @@ export function normalizeToolkitSettings(value: unknown): ToolkitSettings {
   const presetSkills = read(section.presetSkills) as ToolkitSettings['presetSkills'] | undefined;
   const sessions = read(section.sessions) as ToolkitSettings['sessions'] | undefined;
   const insightsEntry = read(section.insightsEntry);
+  // Validate stored documents, including older notes that are still readable
+  // but may only be carried forward unchanged by registry writes.
+  let cli: ToolkitSettings['cli'];
+  const rawCli = read(section.cli);
+  if (rawCli !== undefined) {
+    try {
+      const candidate = decodeCliDocument(rawCli, { allowLegacyUsage: true });
+      if (candidate.revision !== '0' || candidate.entries.length > 0) cli = candidate;
+    } catch { /* Invalid config. */ }
+  }
   return {
     presets: presets ?? {},
     presetSkills: presetSkills ?? {},
     sessions: sessions ?? {},
     ...(typeof insightsEntry === 'boolean' ? { insightsEntry } : {}),
+    ...(cli === undefined ? {} : { cli }),
   };
 }

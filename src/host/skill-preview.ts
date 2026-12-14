@@ -6,9 +6,10 @@
  * `dsh-resource://file/session/<sessionId>/<path>` address and hand it to
  * `ctx.sidebarRight.openResource`. That string is a client-side wire format
  * parsed by whichever Host build the page is running, and it is not simply
- * "absolute path": `fileAddressFor` relativizes a path under the session
- * workspace, keeps one outside it absolute, and encodes each segment while
- * leaving Windows drive colons literal. So we call the Host's own helper
+ * "absolute path": older versions of `fileAddressFor` relativize paths inside
+ * the session workspace, while 0.3 preserves known absolute paths so previews
+ * survive a workspace move. Both encode path segments while leaving Windows
+ * drive colons literal. So we call the Host's own helper
  * instead of reproducing the grammar — a copy here would be a copy that drifts
  * silently, and the failure mode of drift is a click that does nothing.
  *

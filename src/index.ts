@@ -1,5 +1,6 @@
 import { createInsightsController } from './host/insights.js';
 import { createCapabilityController } from './host/capabilities.js';
+import { registerCliPrompt } from './host/cli.js';
 import { scheduleLegacyRecovery } from './host/legacy-import.js';
 import { registerPresetEnforcement } from './host/preset-enforcement.js';
 import { createPresetToolController } from './host/preset-tools.js';
@@ -38,10 +39,9 @@ export function apply(ctx: HostServices): void {
     stats.append(record);
   };
   const capabilities = createCapabilityController(ctx, appendStats, blockedCounts);
-  // One settings namespace, one write queue: preset defaults and session
-  // overrides share both, so the two writers can never clobber each other's
-  // read-modify-replace.
+  // One settings namespace and write queue for all read-modify-replace writers.
   const settingsAccess = createToolkitSettingsAccess(ctx);
+  registerCliPrompt(ctx, settingsAccess);
   // TEMPORARY(dsh-0.1.7-migration): one-time recovery of sections stranded by
   // the 0.1.7 settings rewrite; remove together with host/legacy-import.ts.
   scheduleLegacyRecovery(ctx, settingsAccess);

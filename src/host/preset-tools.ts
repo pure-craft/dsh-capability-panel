@@ -269,6 +269,7 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
       return {
         id: preset.id,
         name: preset.name ?? preset.id,
+        ...(preset.name === undefined ? { unnamed: true } : {}),
         // dsh ≤ 0.1.6 rows carry trust; the 0.1.7 roster dropped it. Forward
         // it when present, omit (never invent) when the host no longer says.
         ...(preset.trust === undefined ? {} : { trust: preset.trust }),
@@ -311,11 +312,9 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
     // `replace`, not `update`: the settings merge recurses into the stored
     // section, so a merge patch can only ever add or grow keys. Re-enabling a
     // preset's last disabled tool has to REMOVE its key, and only a wholesale
-    // replace of this namespace's user section can express that. `sessions`
-    // passes through untouched: session-bound overrides belong to the other
-    // writer sharing this namespace, and dropping them here would silently
-    // unpersist every session's switches.
-    await settingsScope.replace({ presets, presetSkills, sessions: stored.sessions });
+    // replace of this namespace's user section can express that. Preserve
+    // unrelated settings written by other controllers in the same namespace.
+    await settingsScope.replace({ ...stored, presets, presetSkills });
     return list();
   });
 

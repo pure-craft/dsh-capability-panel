@@ -78,6 +78,13 @@ describe('preset filter', () => {
     expect(filterPreset(preset, 'shell command').systemTools.map((tool) => tool.label)).toEqual(['bash']);
   });
 
+  it('keeps Bash and terminal commands in the Tools inventory', () => {
+    const names = ['terminal_open', 'terminal_send', 'terminal_read', 'terminal_signal', 'terminal_close', 'terminal_list'];
+    const terminalTools = names.map((name) => ({ name, label: name, enabled: false }));
+    expect(filterPreset({ ...preset, systemTools: [...preset.systemTools, ...terminalTools] }, 'terminal').systemTools)
+      .toEqual(terminalTools);
+  });
+
   it('matches an MCP tool on its full wire name and its description', () => {
     expect(filterPreset(preset, 'mcp__files__read').mcp).toHaveLength(1);
     expect(filterPreset(preset, 'lookup the internet').mcp[0]?.tools.map((tool) => tool.label)).toEqual(['web']);

@@ -1,8 +1,12 @@
+import { StringDecoder } from 'node:string_decoder';
+import { CLI_MAX_DOCUMENT_BYTES, CLI_PATH } from '../cli-contract.js';
+import { decodeCliDocument } from '../cli-wire.js';
 import type { InsightsBackfillResult, InsightsPayload, InsightsQuery } from '../insights-contract.js';
 import type { ToolkitSettingsAccess } from './settings-scope.js';
 import { isLoopback } from '../loopback.js';
 import { buildPayload, EMPTY_STATE, parentDir } from './catalog.js';
 import type { CapabilityController } from './capabilities.js';
+import { createCliRegistry } from './cli.js';
 import { errorMessage, HttpError } from './errors.js';
 import { restartMcpServer } from './mcp-connections.js';
 import { openFolder } from './open-folder.js';
@@ -21,13 +25,15 @@ class ClientRequestError extends HttpError {
   }
 }
 
-export function readRequestBody(req: IncomingLike): Promise<unknown> {
+export function readRequestBody(req: IncomingLike, maxBytes?: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (req.on === undefined) {
       reject(new ClientRequestError('request body stream unavailable'));
       return;
     }
     let body = '';
+    let bytes = 0;
+    const decoder = new StringDecoder('utf8');
     let settled = false;
     const fail = (error: unknown): void => {
       if (settled) return;
@@ -36,11 +42,22 @@ export function readRequestBody(req: IncomingLike): Promise<unknown> {
     };
     req.on('data', (chunk) => {
       if (settled) return;
-      body += String(chunk);
-      if (body.length > 16_384) fail(new ClientRequestError('request body too large', 413));
+      if (maxBytes === undefined) {
+        body += String(chunk);
+        if (body.length > 16_384) fail(new ClientRequestError('request body too large', 413));
+        return;
+      }
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      bytes += buffer.length;
+      if (bytes > maxBytes) {
+        fail(new ClientRequestError('request body too large', 413));
+        return;
+      }
+      body += decoder.write(buffer);
     });
     req.on('end', () => {
       if (settled) return;
+      body += decoder.end();
       settled = true;
       try {
         resolve(body === '' ? {} : JSON.parse(body));
@@ -117,6 +134,7 @@ export function createRouteHandler(
   insights?: InsightsRoutes,
   settingsAccess?: ToolkitSettingsAccess,
 ): (req: IncomingLike, res: ServerResponseLike) => Promise<void> {
+  const cliRegistry = settingsAccess === undefined ? undefined : createCliRegistry(services, settingsAccess);
   return async (req, res) => {
     if (!isLoopback(req)) {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
@@ -125,6 +143,25 @@ export function createRouteHandler(
     }
     try {
       const url = new URL(req.url ?? '/', 'http://dsh.local');
+      if (url.pathname === CLI_PATH) {
+        if (req.method !== 'GET' && req.method !== 'PUT') {
+          json(res, 405, { error: 'method not allowed' });
+          return;
+        }
+        if (cliRegistry === undefined) throw new HttpError(503, 'CLI registry settings unavailable');
+        if (req.method === 'GET') {
+          json(res, 200, cliRegistry.read());
+          return;
+        }
+        if (!validatePresetContentType(req, res)) return;
+        const body = await readRequestBody(req, CLI_MAX_DOCUMENT_BYTES);
+        let document: ReturnType<typeof decodeCliDocument>;
+        try { document = decodeCliDocument(body, { allowLegacyUsage: true }); } catch (error) {
+          throw new ClientRequestError(errorMessage(error));
+        }
+        json(res, 200, await cliRegistry.write(document));
+        return;
+      }
       if (url.pathname === `${ROUTE}/insights/preferences`) {
         if (req.method !== 'GET' && req.method !== 'POST') {
           json(res, 405, { error: 'method not allowed' });

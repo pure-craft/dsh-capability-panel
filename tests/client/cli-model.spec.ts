@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CLI_PATH } from '../../src/cli-contract.js';
+import { CliConflictError, cliEntryUnchanged, filterCliEntries, newCliEntryId, requestCliDocument, setCliPreset } from '../../src/client/cli-model.js';
+
+const git = { id: 'example-git', name: 'Git', usage: 'Review the commit history.', presetIds: ['a', 'b'] };
+const lint = { id: 'example-lint', name: 'Linter', usage: 'Check formatting.', presetIds: [] };
+const document = { entries: [git, lint], revision: 'example-revision' };
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('CLI registry interaction', () => {
+  it('matches the name and prose, leaving the complete list for a blank query', () => {
+    expect(filterCliEntries(document.entries, ' ')).toBe(document.entries);
+    expect(filterCliEntries(document.entries, ' GIT  ')).toEqual([git]);
+    expect(filterCliEntries(document.entries, 'Formatting')).toEqual([lint]);
+    expect(filterCliEntries(document.entries, 'missing')).toEqual([]);
+  });
+
+  it('rejects a stale edited entry without treating other edits or preset list order as conflicts', () => {
+    expect(cliEntryUnchanged([{ ...git, presetIds: ['b', 'a'] }, { ...lint, usage: 'new' }], git)).toBe(true);
+    expect(cliEntryUnchanged([lint], git)).toBe(false);
+    expect(cliEntryUnchanged([{ ...git, name: 'Other Git' }], git)).toBe(false);
+    expect(cliEntryUnchanged([{ ...git, usage: 'new help' }], git)).toBe(false);
+    expect(cliEntryUnchanged([{ ...git, presetIds: ['a'] }], git)).toBe(false);
+    expect(cliEntryUnchanged([{ ...git, presetIds: ['b', 'c'] }], git)).toBe(false);
+  });
+
+  it('generates a 128-bit identifier without relying on a secure context', () => {
+    vi.stubGlobal('crypto', { getRandomValues: (buffer: Uint8Array) => { buffer.fill(10); return buffer; } });
+    expect(newCliEntryId()).toBe('0a'.repeat(16));
+  });
+
+  it('assigns only the selected preset on the selected entry, without writing duplicates', () => {
+    const enabled = setCliPreset(document.entries, git.id, 'c', true);
+    expect(enabled).toEqual([{ ...git, presetIds: ['a', 'b', 'c'] }, lint]);
+    expect(enabled[1]).toBe(lint);
+    expect(setCliPreset(document.entries, git.id, 'a', false)).toEqual([{ ...git, presetIds: ['b'] }, lint]);
+    expect(setCliPreset(document.entries, git.id, 'a', true)).toEqual(document.entries);
+    expect(setCliPreset(document.entries, git.id, 'missing', false)).toEqual(document.entries);
+  });
+
+  it('requests same-origin GET and PUT with the last revision', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json(document)).mockResolvedValueOnce(Response.json(document));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(requestCliDocument()).resolves.toEqual(document);
+    await expect(requestCliDocument(document)).resolves.toEqual(document);
+    expect(fetcher).toHaveBeenNthCalledWith(1, CLI_PATH, { credentials: 'same-origin' });
+    expect(fetcher).toHaveBeenNthCalledWith(2, CLI_PATH, {
+      credentials: 'same-origin', method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(document),
+    });
+  });
+
+  it('distinguishes stale revisions from opaque and detailed transport errors', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json(null, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ error: 'settings locked' }, { status: 403 }))
+      .mockResolvedValueOnce(new Response('upstream error', { status: 502 }))
+      .mockResolvedValueOnce(Response.json(null, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({}));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(requestCliDocument(document)).rejects.toBeInstanceOf(CliConflictError);
+    await expect(requestCliDocument()).rejects.toThrow('HTTP 403: settings locked');
+    await expect(requestCliDocument()).rejects.toThrow('HTTP 502');
+    await expect(requestCliDocument()).rejects.toThrow('HTTP 500');
+    await expect(requestCliDocument()).rejects.toThrow('Invalid CLI revision');
+  });
+});

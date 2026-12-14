@@ -103,6 +103,22 @@ describe('recoverLegacyToolkitSection', () => {
     expect(replaces).toEqual([]);
   });
 
+  it('rechecks disposal inside the write queue and preserves newer unrelated settings', async () => {
+    const home = dir();
+    writeFileSync(join(home, 'settings.yaml.imported'), LEGACY_DOC);
+    const cli = { entries: [], revision: 'new-cli' };
+    const { access, replaces } = accessWith({ ...EMPTY, cli, insightsEntry: false });
+    let checked = false;
+    expect(await recoverLegacyToolkitSection(access, () => {
+      const previouslyChecked = checked;
+      checked = true;
+      return previouslyChecked;
+    }, { DSH_HOME: home })).toBe('skipped:disposed');
+    expect(replaces).toEqual([]);
+    expect(await recoverLegacyToolkitSection(access, () => false, { DSH_HOME: home })).toBe('seeded');
+    expect(replaces).toEqual([{ ...EMPTY, presets: { 'probe-custom': ['web_search'] }, cli, insightsEntry: false }]);
+  });
+
   it('stays out of the way while the host migrator still has settings.yaml', async () => {
     const home = dir();
     writeFileSync(join(home, 'settings.yaml'), LEGACY_DOC);

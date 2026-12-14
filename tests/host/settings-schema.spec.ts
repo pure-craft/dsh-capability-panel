@@ -9,8 +9,8 @@ describe('ToolkitSettingsSchema', () => {
   // form validator rejects a volatile node beneath an enclosing volatile one.
   it('marks every persisted field volatile so the entry stays configurable', () => {
     const fields = (ToolkitSettingsSchema as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict;
-    expect(Object.keys(fields)).toEqual(['insightsEntry', 'presets', 'presetSkills', 'sessions']);
-    for (const key of ['insightsEntry', 'presets', 'presetSkills', 'sessions'] as const) {
+    expect(Object.keys(fields)).toEqual(['cli', 'insightsEntry', 'presets', 'presetSkills', 'sessions']);
+    for (const key of ['cli', 'insightsEntry', 'presets', 'presetSkills', 'sessions'] as const) {
       expect(fields[key]?.meta?.volatile).toBe(true);
     }
   });
@@ -24,7 +24,7 @@ describe('ToolkitSettingsSchema', () => {
       refs: Record<string, { meta?: { volatile?: boolean }; dict?: Record<string, number> } | undefined>;
     };
     const root = json.refs[String(json.uid)];
-    for (const key of ['insightsEntry', 'presets', 'presetSkills', 'sessions'] as const) {
+    for (const key of ['cli', 'insightsEntry', 'presets', 'presetSkills', 'sessions'] as const) {
       const field = json.refs[String(root?.dict?.[key])];
       expect(field?.meta?.volatile).toBe(true);
     }
@@ -32,6 +32,11 @@ describe('ToolkitSettingsSchema', () => {
 });
 
 describe('normalizeToolkitSettings', () => {
+  it('unwraps valid CLI registry and omits invalid saved values', () => {
+    const cli = { revision: 'rev', entries: [{ id: 'one', name: 'Example', usage: 'Usage', presetIds: [] }] };
+    expect(normalizeToolkitSettings(ToolkitSettingsSchema({ cli })).cli).toEqual(cli);
+    expect(normalizeToolkitSettings({ cli: { ...cli, entries: [...cli.entries, ...cli.entries] } }).cli).toBeUndefined();
+  });
   it('unwraps volatile fields from the actual Config schema without dropping plain map keys', () => {
     const raw = { insightsEntry: false, presets: { get: ['read'] }, presetSkills: { alpha: ['example'] }, sessions: {} };
     expect(normalizeToolkitSettings(ToolkitSettingsSchema(raw))).toEqual(raw);

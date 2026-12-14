@@ -25,7 +25,7 @@ interface Node {
   readonly props: Readonly<Record<string, unknown>>;
 }
 
-const root = (element: React.ReactElement): Node => element;
+const root = (element: React.ReactElement): Node => element as React.ReactElement<Node['props']>;
 
 const thumb = (element: React.ReactElement): Node => {
   const children = root(element).props['children'];

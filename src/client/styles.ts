@@ -90,17 +90,21 @@ export const PANEL_CSS = [
   '.ci-tab{flex:1;height:24px;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#61666b);font:inherit;font-size:12px;line-height:1;cursor:pointer;font-variant-numeric:tabular-nums;padding:0 4px}',
   '.ci-tab:hover{color:var(--dsw-alias-label-primary,#0f1115)}',
   '.ci-tab[data-active]{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#0f1115);box-shadow:var(--dsw-elevation-soft,0 1px 2px rgba(0,0,0,.08))}',
-  // Settings page frame follows the host's plugin-inventory page: a 760px
-  // column with 14px gaps (measured from its CSS module), primary text on top.
-  // It is also the width container the card grid's collapse query reads.
-  '.ci-preset-section{width:100%;max-width:760px;color:var(--dsw-alias-label-primary,#0f1115);display:flex;flex-direction:column;gap:14px;container:ci-preset/inline-size}',
+  // The embedded insight panel keeps its readable width; the standalone
+  // settings view uses the page frame and queries its own content width.
+  '.ci-preset-section{width:100%;min-width:0;max-width:760px;color:var(--dsw-alias-label-primary,#0f1115);display:flex;flex-direction:column;gap:14px;container:ci-preset/inline-size}',
   '.ci-settings-title{margin:0;color:var(--dsw-alias-label-primary,#0f1115);font-size:18px;font-weight:600;line-height:26px}',
-  '.ci-settings-intro,.ci-settings-description,.ci-settings-note{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary,#81858c)}',
+  '.ci-settings-intro,.ci-settings-description,.ci-settings-note{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary,#81858c);overflow-wrap:anywhere}',
   '.ci-settings-note{padding:10px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:8px}',
-  // Toolbar: a full-width search row (the host inventory page's recipe: icon
-  // pinned at left 12px, a 36px input on a 0.5px l4 border) with the preset
-  // switcher pinned at its end.
-  '.ci-preset-toolbar{display:flex;gap:10px;align-items:center;margin:0}',
+  // Keep the preset context and its filters together without stretching the search on wide pages.
+  '.ci-preset-controls{display:grid;min-width:0;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff))}',
+  '.ci-preset-context{display:grid;gap:7px;padding:14px 16px}',
+  '.ci-preset-context-heading{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0}',
+  '.ci-preset-context-heading h2{margin:0;font-size:15px;font-weight:600;line-height:22px;overflow-wrap:anywhere}',
+  '.ci-preset-context-heading .ci-preset-picker-trigger{max-width:min(100%,280px)}',
+  '.ci-preset-context .ci-settings-description{max-width:72ch}',
+  '.ci-preset-toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-start;padding:10px 16px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}',
+  '.ci-preset-toolbar>.ci-search{flex:0 1 320px;max-width:100%;min-width:0}',
   '.ci-search{position:relative;flex:1 1 auto;min-width:180px;display:flex;align-items:center;color:var(--dsw-alias-label-tertiary,#81858c)}',
   '.ci-search>svg{position:absolute;left:12px;pointer-events:none}',
   '.ci-preset-filter{width:100%;height:36px;box-sizing:border-box;padding:0 34px 0 36px;border:.5px solid var(--dsw-alias-border-l4,rgba(0,0,0,.16));border-radius:var(--dsw-radius-md,12px);background-color:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#0f1115);font:inherit;font-size:13px;font-weight:400;outline:none}',
@@ -123,7 +127,27 @@ export const PANEL_CSS = [
   '.ci-preset-picker-name{text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}',
   '.ci-preset-picker-chevron{color:var(--dsw-alias-label-tertiary,#81858c);flex:none;display:inline-grid;place-items:center;transition:transform .12s}',
   '.ci-preset-picker-chevron-open{transform:rotate(180deg)}',
+  '.ci-preset-mode-trigger{height:28px;gap:4px;padding:0 8px;border-radius:var(--dsw-radius-sm,8px);font-size:13px;font-weight:600;line-height:20px;max-width:min(280px,calc(100vw - 48px))}',
+  '.ci-preset-mode-icon{display:inline-flex;flex:none}',
+  '.ci-preset-mode-item{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:min(280px,calc(100vw - 92px));white-space:normal;overflow-wrap:anywhere}',
+  '.ci-preset-mode-name{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}',
+  '.ci-preset-mode-description{font-size:12px;line-height:16px;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary))}',
   '.ci-settings-subtitle{margin:0 0 6px;color:var(--dsw-alias-label-primary,#0f1115);font-size:14px;line-height:22px}',
+  '.ci-cli-section,.ci-cli-form,.ci-cli-results,.ci-cli-entry{display:flex;flex-direction:column;gap:10px;min-width:0}',
+  '.ci-cli-workspace{display:grid;gap:16px;align-items:start}',
+  '.ci-cli-results{container:ci-cli-results/inline-size}',
+  '.ci-cli-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}',
+  '.ci-cli-line>.ci-settings-subtitle,.ci-cli-name{flex:1;min-width:0;overflow-wrap:anywhere;margin:0}',
+  '.ci-cli-entry,.ci-cli-form{border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:var(--dsw-radius-md,12px);padding:12px}',
+  '.ci-cli-section p,.ci-cli-usage{margin:0;overflow-wrap:anywhere}',
+  '.ci-cli-form>label{display:grid;gap:4px;font-size:13px}',
+  '.ci-cli-field,.ci-cli-button{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l4,rgba(0,0,0,.16));background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;border-radius:var(--dsw-radius-sm,8px);font:inherit;font-size:13px;padding:6px 9px}',
+  '.ci-cli-field{width:100%;min-width:0;resize:vertical}',
+  '.ci-cli-button{min-height:34px;cursor:pointer}',
+  '.ci-cli-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
+  '.ci-cli-button:disabled{opacity:.55;cursor:not-allowed}',
+  '.ci-cli-button:focus-visible,.ci-cli-field:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px}',
+  '.ci-cli-usage{white-space:pre-wrap;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#535963);max-height:18em;overflow:auto}',
   // Settings rows speak the composer panel's row language: compact padding,
   // a rounded hover background (`.ci-row-head` supplies both), and NO
   // hairline per row — groups separate through the source dividers alone.
@@ -138,17 +162,11 @@ export const PANEL_CSS = [
   // with the rows that have one.
   '.ci-preset-spacer{width:18px;flex:none}',
   '.ci-preset-detail{padding:0 0 10px 24px;color:var(--dsw-alias-label-tertiary,#81858c);line-height:18px;overflow-wrap:anywhere}',
-  // Capability cards — measured off the host's plugin-inventory page: a
-  // fixed two-column grid (one below a 520px container query), the dedicated
-  // settings-card fill/stroke tokens, xl radius, a content area that takes
-  // the hover wash while the border holds still, and a tinted details
-  // footer. An open card deepens its border and its row-mate stays compact
-  // instead of stretching — the host's own nth-child rule, verbatim.
-  '.ci-cap-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}',
+  // Keep cards top-aligned independently of column count or source dividers.
+  '.ci-cap-cards,.ci-cli-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px}',
   '.ci-cap-cards>.ci-source-divider{grid-column:1/-1}',
   '.ci-cap-card{display:flex;flex-direction:column;min-width:0;overflow:hidden;border:.5px solid var(--dsw-alias-settings-card-stroke,rgba(0,0,0,.1));border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff))}',
   '.ci-cap-card[data-open=true]{border-color:var(--dsw-alias-border-l3,rgba(0,0,0,.12))}',
-  '.ci-cap-card:nth-child(odd)[data-open=true]+.ci-cap-card,.ci-cap-card:nth-child(odd):has(+.ci-cap-card[data-open=true]){align-self:start}',
   // The whole upper block — title row plus description — is ONE button, the
   // host plugin card's cardContent: everything clickable toggles the card.
   '.ci-cap-card-content{display:flex;flex-direction:column;flex:auto;align-items:stretch;gap:2px;min-height:52px;box-sizing:border-box;padding:12px 14px;text-align:left}',
@@ -180,10 +198,17 @@ export const PANEL_CSS = [
   // origin keeps the foot's right edge aligned.
   '.ci-switch-sm{display:inline-grid;place-items:center;width:29px;height:16px;flex:none}',
   '.ci-switch-sm>*{transform:scale(.8);transform-origin:center}',
-  '@container ci-preset (width<=520px){.ci-cap-cards{grid-template-columns:minmax(0,1fr)}}',
-  '.ci-preset-kinds{margin:0}',
-  '.ci-preset-kinds .ci-tabs{display:inline-flex}',
-  '.ci-preset-kinds .ci-tab{flex:0 0 auto;padding:0 12px}',
+  '@container ci-preset (width>=560px){.ci-cap-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}',
+  '@container ci-preset (width>=900px){.ci-cap-cards{grid-template-columns:repeat(3,minmax(0,1fr))}.ci-cli-workspace:has(>form):has(>.ci-cli-results){grid-template-columns:minmax(280px,1fr) minmax(0,2fr)}}',
+  '@container ci-cli-results (width>=560px){.ci-cli-list{grid-template-columns:repeat(2,minmax(0,1fr))}}',
+  '@container ci-cli-results (width>=900px){.ci-cli-list{grid-template-columns:repeat(3,minmax(0,1fr))}}',
+  '@container ci-preset (width<680px){.ci-preset-toolbar>.ci-search{flex:1 1 100%}}',
+  '.ci-category-filter{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;font-size:13px}',
+  '.ci-category-filter button{display:inline-flex;align-items:center;gap:6px;min-height:36px;max-width:100%;padding:4px 10px;border:1px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,#61666b);font:inherit;cursor:pointer}',
+  '.ci-category-filter button:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
+  '.ci-category-filter button[aria-pressed=true]{border-color:var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-alias-bg-module-platform,rgba(38,49,72,.06));color:var(--dsw-alias-label-primary,#0f1115);font-weight:600}',
+  '.ci-category-filter button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}',
+  '.ci-category-count{font-size:11px;color:var(--dsw-alias-label-secondary,#61666b);font-variant-numeric:tabular-nums}',
   // Folder icon on source section headers: invisible until hover.
   '.ci-source-header:hover .ci-folder-icon{opacity:1 !important}',
   // The reconnect affordance for a declared-but-offline MCP server: a

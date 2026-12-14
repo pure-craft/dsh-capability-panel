@@ -117,6 +117,7 @@ export interface SessionOverrideState {
 }
 
 export interface ToolkitSettings {
+  readonly cli?: import('../cli-contract.js').CliDocument;
   /** Visibility only; usage collection continues when the entry is hidden. */
   readonly insightsEntry?: boolean;
   readonly presets: Readonly<Record<string, readonly string[]>>;
@@ -281,6 +282,7 @@ export interface HostServices {
   get(name: 'sessionController', strict?: boolean): SessionControllerLike | undefined;
   get(name: 'skills', strict?: boolean): SkillsService | undefined;
   get(name: 'tools', strict?: boolean): ToolsService | undefined;
+  get(name: 'systemPrompt', strict?: boolean): ScopedSystemPrompt | undefined;
   on(
     event: 'agent/created',
     listener: (payload: AgentCreatedPayload) => void | Promise<void>,
@@ -319,7 +321,17 @@ export interface ScopedSkillsRegistry {
 }
 
 export interface ScopedSystemPrompt {
-  context(context: { name: string; order: number; text: () => string }): () => void;
+  context(context: {
+    name: string;
+    order: number;
+    interpolate?: boolean;
+    text: (assembly: PromptAssemblyInput) => string;
+  }): () => void;
+}
+
+export interface PromptAssemblyInput {
+  readonly scope?: object;
+  readonly session?: { readonly id?: string };
 }
 
 export interface ScopedToolsRegistry {
@@ -330,6 +342,7 @@ export interface AgentLike {
   /** The shared agent/session id. */
   readonly id?: string;
   readonly session?: {
+    readonly id?: string;
     readonly header?: { readonly cwd?: string };
     /**
      * Live in-memory log view, present on every real Session. Borrowed

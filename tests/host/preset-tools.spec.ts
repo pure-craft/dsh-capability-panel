@@ -318,12 +318,13 @@ describe('preset tool settings', () => {
     expect(host.registrations).toHaveLength(1);
   });
 
-  it('omits optional preset metadata', async () => {
+  it('marks an unnamed declaration and falls back to its id', async () => {
     await expect(fixture({ presetMetadata: false }).controller.list()).resolves.toEqual({
       writable: true,
       presets: [{
         id: 'alpha',
         name: 'alpha',
+        unnamed: true,
         trust: 'system',
         skills: [{ name: 'writing', description: 'house style', enabled: true }],
         mcp: [{

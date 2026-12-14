@@ -521,11 +521,10 @@ describe('buildPayload MCP source with preset', () => {
       // value is the undo callback the session holds for it.
       skills: new Map([['switched-off', () => {}]]),
     });
-    // A file under the session workspace rides the address workspace-relative;
-    // one outside it stays absolute in that session's address — which is how a
-    // user-level skill, the common case, is named.
+    // The 0.3 host helper uses session-scoped absolute paths for both workspace
+    // and user-level skill files, so changing the workspace doesn't retarget them.
     expect(payload.skills.find((s) => s.name === 'in-workspace')?.fileAddress)
-      .toBe('dsh-resource://file/session/s1/.dsh/skills/in-workspace/SKILL.md');
+      .toBe('dsh-resource://file/session/s1//ws/.dsh/skills/in-workspace/SKILL.md');
     expect(payload.skills.find((s) => s.name === 'outside')?.fileAddress)
       .toBe('dsh-resource://file/session/s1//home/u/.dsh/skills/outside/SKILL.md');
     expect(payload.skills.find((s) => s.name === 'virtual')).not.toHaveProperty('fileAddress');

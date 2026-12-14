@@ -83,11 +83,7 @@ export function createSessionOverrideStore(access: ToolkitSettingsAccess): Sessi
         const entries = Object.entries(stored.sessions).filter(([id]) => id !== sessionId);
         entries.push([sessionId, next]);
         const sessions: Record<string, SessionOverrideState> = Object.fromEntries(entries.slice(-MAX_SESSION_RECORDS));
-        await scope.replace({
-          presets: stored.presets,
-          presetSkills: stored.presetSkills,
-          sessions,
-        });
+        await scope.replace({ ...stored, sessions });
       });
     },
   };

@@ -76,6 +76,8 @@ export interface PresetSkillRow {
 export interface PresetToolEntry {
   readonly id: string;
   readonly name: string;
+  /** True when the host declaration supplied no display name. */
+  readonly unnamed?: boolean;
   /**
    * Present only when the host's preset roster still reports it (dsh ≤ 0.1.6).
    * The 0.1.7 registry split dropped `trust` from `list()` rows, so a newer

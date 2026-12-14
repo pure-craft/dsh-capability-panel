@@ -12,6 +12,7 @@ describe('insights composition lifecycle', () => {
       webServer: { register: () => routeDispose }, get: () => undefined, on: () => {},
       effect(factory: () => (() => void) | void) { const cleanup = factory(); if (cleanup) cleanups.push(cleanup); },
       inject(services: string[], callback: () => void) {
+        if (services[0] === 'systemPrompt') return;
         expect(services).toEqual(['sessionProjections']);
         projectionsReady = callback;
       },

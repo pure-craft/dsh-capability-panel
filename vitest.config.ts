@@ -33,7 +33,7 @@ export default defineConfig({
         // line or branch is either a missing test or dead code the gate is
         // correctly flagging for deletion — both are actionable, neither is
         // waived.
-        'src/{loopback,wire,preset-wire,insights-wire,stats,load-state}.ts': {
+        'src/{loopback,wire,preset-wire,insights-wire,cli-wire,stats,load-state}.ts': {
           statements: 100,
           branches: 100,
           functions: 100,
@@ -45,7 +45,7 @@ export default defineConfig({
           functions: 100,
           lines: 100,
         },
-        'src/client/{store,preset-filter,preset-store,filter,filter-core,disclosure,disclosure-row,row-icon,switch,locale,styles,icons,preview,insights-model,insights-locale,insights-styles}.ts': {
+        'src/client/{store,preset-filter,preset-store,filter,filter-core,disclosure,disclosure-row,row-icon,switch,locale,styles,icons,preview,insights-model,insights-locale,insights-styles,cli-model}.ts': {
           statements: 100,
           branches: 100,
           functions: 100,

@@ -67,7 +67,7 @@ export function parsePresetToolPayload(value: unknown): PresetToolPayload | null
   const presets: PresetToolEntry[] = [];
   for (const raw of rawPresets) {
     if (!isRecord(raw)) return null;
-    const { id, name, description, broken, trust, skills: rawSkills, mcp: rawMcp, systemTools: rawSystem } = raw;
+    const { id, name, unnamed, description, broken, trust, skills: rawSkills, mcp: rawMcp, systemTools: rawSystem } = raw;
     if (typeof id !== 'string' || typeof name !== 'string') return null;
     // Optional since dsh 0.1.7 dropped it from the roster; when present it is
     // still a closed enum — an unexpected value means a different payload.
@@ -103,6 +103,7 @@ export function parsePresetToolPayload(value: unknown): PresetToolPayload | null
     presets.push({
       id,
       name,
+      ...(typeof unnamed === 'boolean' ? { unnamed } : {}),
       ...(description === undefined ? {} : { description }),
       ...(broken === undefined ? {} : { broken }),
       ...(trust === undefined ? {} : { trust }),

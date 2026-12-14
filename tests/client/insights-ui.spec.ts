@@ -19,7 +19,7 @@ vi.mock('@base-ui/react/tabs', () => ({ Tabs: {
 } }));
 vi.mock('../../src/client/store.js', () => ({
   subscribe: () => () => {},
-  getSnapshot: () => ({ open: false, loading: false, payload: null, error: null }),
+   getSnapshot: () => ({ open: false, loading: false, payload: null, error: 'session store failed' }),
   refresh: vi.fn(),
   setCapability: vi.fn(),
 }));
@@ -40,8 +40,8 @@ describe('insights section initial SSR copy and control wiring', () => {
     expect(markup).toContain('补录历史会话');
     expect(markup).toContain('打开会话后才可调整');
     expect(markup).not.toContain('当前工作区');
-    expect(controls.switches).toHaveLength(1);
-    expect(controls.switches[0]).toMatchObject({ checked: false, disabled: true, label: '显示工具洞察入口' });
+    expect(markup).not.toContain('session store failed');
+    expect(controls.switches).toHaveLength(0);
   });
   it('uses current-workspace default for a session, without broadening toggle scope', () => {
     const markup = renderToStaticMarkup(React.createElement(InsightsSection, { ...props, sessionId: 's' }));
