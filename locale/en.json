@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Capability Panel",
+    "description": "Manage and inspect enabled skills, MCP tools, and system tools per session, and view or register local CLI connectors.",
+    "detail": "docs/DETAIL.md"
+  }
+}

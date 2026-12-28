@@ -57,7 +57,6 @@ async function readAvailable(
   services: HostServices,
   sessionId: string,
   degraded: string[],
-  presetDirs: readonly { key: string; path: string }[] = [],
 ): Promise<{ name: string; description?: string; masked?: boolean; source: string; provider: string; path?: string; group?: string }[]> {
   const skills = services.get('skills');
   if (skills === undefined) {
@@ -90,31 +89,15 @@ async function readAvailable(
     // the richer original description.
     const out: { name: string; description?: string; masked?: boolean; source: string; provider: string; path?: string; fileAddress?: string; group?: string }[] = [];
     const seen = new Map<string, { name: string; description?: string; masked?: boolean; source: string; provider: string; path?: string; fileAddress?: string; group?: string }>();
-    // A custom dir that lives inside a preset's own directory is that
-    // preset's bundled skills (shipped presets register their skills/ via
-    // customSkillDirs). Grouping is display-only; `source` stays the raw
-    // runtime value so the open-folder route can still resolve by it.
-    const groupFor = (source: string, provider: string, rawRoot: string): string | undefined => {
-      if (rawRoot === '') return undefined;
-      // Only filesystem discovery roots belong to a preset directory. Runtime
-      // plugins can also expose a directory-valued resourceBase for previews
-      // (for example dsh-actions' packaged authoring skill); grouping those by
-      // an enclosing preset/profile path incorrectly assigns unrelated runtime
-      // skills to that preset and inflates its count.
-      if (source === 'custom' && provider === 'filesystem') {
-        const owner = presetDirs.find((p) => rawRoot === p.path || rawRoot.startsWith(`${p.path}/`));
-        if (owner !== undefined) return `preset:${owner.key}`;
-      }
-      // Every other directory-backed skill groups by its raw discovery root.
-      // `source` alone is too coarse a key: a plugin's packaged skill and the
-      // Host's bundled Office skills BOTH report source "bundled", so merging
-      // by source labeled one group's header with the other's directory (and
-      // the open-folder route resolved the same wrong first match). The raw
-      // root — never the abbreviated display path — keeps the key stable and
-      // lets the route validate it against a fresh listing before opening.
-      // Mirrors the preset settings view (preset-tools.ts).
-      return `path:${rawRoot}`;
-    };
+    // Directory-backed skills group by their raw discovery root. `source`
+    // alone is too coarse a key: a plugin's packaged skill and the Host's
+    // bundled Office skills BOTH report source "bundled", so merging by
+    // source labeled one group's header with the other's directory (and the
+    // open-folder route resolved the same wrong first match). The raw root —
+    // never the abbreviated display path — keeps the key stable and lets the
+    // route validate it against a fresh listing before opening.
+    // Mirrors the preset settings view (preset-tools.ts).
+    const groupFor = (rawRoot: string): string | undefined => rawRoot === '' ? undefined : `path:${rawRoot}`;
     for (const item of list) {
       if (typeof item.name !== 'string' || item.name === '') continue;
       const masked = item.invocation?.modelInvocable === false;
@@ -128,7 +111,7 @@ async function readAvailable(
         : '';
       const rawRoot = rawPath === '' ? '' : parentDir(rawPath);
       const path = rawRoot === '' ? '' : displayPath(rawRoot, cwd);
-      const group = groupFor(source, provider, rawRoot);
+      const group = groupFor(rawRoot);
       // The skill's instruction file, when the provider has one: what the
       // panel's preview entry shows in the Host's right sidebar. A virtual
       // skill reports no path, and then the entry is absent rather than
@@ -264,16 +247,14 @@ export function readMcp(
     };
     const globalNames = visibleToolInventory(tools);
     const sessionNames = agent === undefined ? undefined : visibleToolInventory(tools, agent);
+    const liveNames = new Set<string>([...globalNames.keys(), ...(sessionNames?.keys() ?? [])]);
     collect(globalNames);
     if (sessionNames !== undefined) collect(sessionNames);
-    const known = agent === undefined ? undefined : tools.names?.(agent).known;
-    if (known !== undefined) {
-      // A masked preset contribution disappears even from scoped visibility;
-      // retain its switch while registered, not after the provider is gone.
-      for (const name of disabledTools) if (known.has(name)) add(name);
-      for (const roster of maskedServerNames?.values() ?? []) {
-        for (const name of roster) if (known.has(name)) add(name);
-      }
+    // A masked preset contribution disappears even from scoped visibility;
+    // retain its switch so the panel can still turn it back on.
+    for (const name of disabledTools) add(name);
+    for (const roster of maskedServerNames?.values() ?? []) {
+      for (const name of roster) add(name);
     }
     // The session's own view is the reachability truth: a name absent from it
     // is not callable by the model right now, whoever masked it (this panel's
@@ -306,18 +287,24 @@ export function readMcp(
     // stores off (the server mask's recorded roster first, then per-tool names).
     const hostPath = dshHome();
     for (const server of configuredServers) {
-      if (groups.some((group) => group.server === server)) continue;
+      const existingIndex = groups.findIndex((group) => group.server === server);
+      const existing = existingIndex === -1 ? undefined : groups[existingIndex];
+      // A declared server with stored masks but no live tool is offline: its
+      // retained switch names must not make the row look connected.
+      if (existing !== undefined && existing.tools.some((tool) => liveNames.has(tool.name))) continue;
       const prefix = `mcp__${server}__`;
       const roster = maskedServerNames?.get(server) ?? [...disabledTools].filter((name) => name.startsWith(prefix)).sort();
-      groups.push({
+      const unavailable = {
         server,
         tools: roster.map((name) => ({ name, label: name.slice(prefix.length), enabled: false })),
         enabled: false,
         unavailable: true,
         reconnectable: true,
-        source: 'host',
+        source: 'host' as const,
         ...(hostPath === undefined ? {} : { path: displayPath(hostPath) }),
-      });
+      };
+      if (existingIndex === -1) groups.push(unavailable);
+      else groups[existingIndex] = unavailable;
     }
     groups.sort((a, b) => a.server.localeCompare(b.server));
     return groups;
@@ -363,8 +350,7 @@ export function readSystemTools(
     };
     collect(visibleToolInventory(tools).values());
     if (reachable !== undefined) collect(reachable.values());
-    const known = agent === undefined ? undefined : tools.names?.(agent).known;
-    if (known !== undefined) collect([...disabledTools].filter((name) => known.has(name)).map((name) => ({ name })));
+    collect([...disabledTools].map((name) => ({ name })));
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   } catch (error) {
     degraded.push(`tool read failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -395,29 +381,22 @@ export async function buildPayload(
   }
   const agent = services.get('agents')?.get(sessionId);
   let presetName: string | undefined;
-  let presetPath: string | undefined;
-  let presetDirs: { key: string; path: string }[] = [];
+  const presetPath: string | undefined = undefined;
   if (agent !== undefined) {
     const presetId = services.get('agentPresets')?.composedPreset(agent.ctx);
     try {
-      // dsh 0.1.7 dropped `path` from roster rows; the filters below already
-      // treat a missing path as "no directory to show", so preset grouping
-      // and folder-open degrade silently on newer hosts while names still
-      // resolve.
+      // DSH 0.4 roster rows carry no filesystem path; the preset's skill
+      // roster is read through its scoped registry instead.
       const presets = await services.get('agentPresets')?.list();
-      presetDirs = (presets ?? [])
-        .filter((p) => typeof p.path === 'string' && p.path !== '')
-        .map((p) => ({ key: p.name ?? p.id, path: p.path as string }));
       if (presetId !== undefined) {
         const preset = presets?.find((p) => p.id === presetId);
         presetName = preset?.name ?? presetId;
-        presetPath = preset?.path;
       }
     } catch {
       presetName = presetId;
     }
   }
-  const available = await readAvailable(services, sessionId, degraded, presetDirs);
+  const available = await readAvailable(services, sessionId, degraded);
   const logFacts = readLogFacts(services, sessionId, degraded);
   const skills: SkillEntry[] = decideStates(available, logFacts.loads, logFacts.shadowed, disabledSkills, logFacts.pruned);
   return {

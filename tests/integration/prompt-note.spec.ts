@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { apply } from '../../src/index.js';
+import { installConfig } from './host-config.js';
 
 type Handler = (req: unknown, res: unknown) => Promise<void> | void;
 
@@ -70,7 +71,7 @@ function bootHost({ withSystemPrompt = true }: { withSystemPrompt?: boolean } = 
       get: (name: string) => Promise.resolve({ name, description: 'd', content: 'c' }),
     },
     tools: {
-      schemas: () => [
+      getAll: () => [
         { name: 'bash', description: 'run a shell command' },
         { name: 'mcp__doubao-search__web_search', description: 'search' },
         { name: 'mcp__doubao-search__image_search', description: 'images' },
@@ -86,7 +87,7 @@ function bootHost({ withSystemPrompt = true }: { withSystemPrompt?: boolean } = 
     },
   };
 
-  apply(ctx as never);
+  apply(ctx as never, installConfig(ctx));
   for (const factory of effects) {
     const teardown = factory();
     if (typeof teardown === 'function') teardowns.push(teardown);

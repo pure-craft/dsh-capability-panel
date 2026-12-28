@@ -1,7 +1,19 @@
-import { defineConfig } from 'vitest/config';
+import { fileURLToPath } from 'node:url';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // The real primitives client module is browser-module-loader only (it
+      // touches `window` and CSS modules at import time). Tests exercise the
+      // rendered DOM through semantic stand-ins with the same public API.
+      '@deepseek-ai/dsh-client-ui-primitives/client': fileURLToPath(new URL('./tests/client/primitives-stub.ts', import.meta.url)),
+    },
+  },
   test: {
+    // Nested agent worktrees hold parallel copies of this project; only the
+    // working tree under test should contribute tests and coverage.
+    exclude: [...configDefaults.exclude, '.agents/**'],
     // Per-file DSH_HOME isolation for the append-only stats log (see the file).
     setupFiles: ['tests/setup.ts'],
     coverage: {
@@ -11,6 +23,7 @@ export default defineConfig({
       all: true,
       include: ['src/**/*.ts'],
       exclude: [
+        '.agents/**',
         // Type-only declarations have no runtime to cover.
         'src/contract.ts',
         'src/host/types.ts',
@@ -33,7 +46,7 @@ export default defineConfig({
         // line or branch is either a missing test or dead code the gate is
         // correctly flagging for deletion — both are actionable, neither is
         // waived.
-        'src/{loopback,wire,preset-wire,insights-wire,cli-wire,stats,load-state}.ts': {
+        'src/{wire,preset-wire,insights-wire,cli-wire,stats,load-state}.ts': {
           statements: 100,
           branches: 100,
           functions: 100,
@@ -45,7 +58,7 @@ export default defineConfig({
           functions: 100,
           lines: 100,
         },
-        'src/client/{store,preset-filter,preset-store,filter,filter-core,disclosure,disclosure-row,row-icon,switch,locale,styles,icons,preview,insights-model,insights-locale,insights-styles,cli-model}.ts': {
+        'src/client/{store,snapshot-store,preset-filter,preset-store,filter,filter-core,disclosure,disclosure-row,row-icon,switch,locale,styles,icons,preview,insights-model,insights-locale,insights-styles,cli-model}.ts': {
           statements: 100,
           branches: 100,
           functions: 100,

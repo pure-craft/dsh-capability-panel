@@ -1,10 +1,12 @@
 import {
   CLI_LEGACY_MAX_USAGE,
+  CLI_MAX_CONNECTORS,
   CLI_MAX_ENTRIES,
   CLI_MAX_ID,
   CLI_MAX_NAME,
   CLI_MAX_PRESETS,
   CLI_MAX_USAGE,
+  type CliConnector,
   type CliDocument,
 } from './cli-contract.js';
 
@@ -50,4 +52,25 @@ export function decodeCliDocument(input: unknown, { allowLegacyUsage = false } =
     return { id, name: text(entry.name, CLI_MAX_NAME, 'name').trim(), usage: text(entry.usage, allowLegacyUsage ? CLI_LEGACY_MAX_USAGE : CLI_MAX_USAGE, 'usage'), presetIds };
   });
   return { entries, revision };
+}
+
+/** Decode the read-only connector view; same field discipline as the editable CLI document. */
+export function decodeCliConnectors(input: unknown): readonly CliConnector[] {
+  const raw = record(input);
+  const packages = new Set<string>();
+  return list(raw.connectors, CLI_MAX_CONNECTORS, 'connectors').map((item) => {
+    const entry = record(item);
+    const packageName = identifier(entry.packageName, 'connector package');
+    if (packages.has(packageName)) throw new Error('Duplicate CLI connector package');
+    packages.add(packageName);
+    const name = text(entry.name, CLI_MAX_NAME, 'connector name').trim();
+    const nameZh = entry.nameZh === undefined ? undefined : text(entry.nameZh, CLI_MAX_NAME, 'connector name').trim();
+    const program = entry.program === undefined ? undefined : identifier(entry.program, 'connector program');
+    return {
+      packageName,
+      name,
+      ...(nameZh === undefined ? {} : { nameZh }),
+      ...(program === undefined ? {} : { program }),
+    };
+  });
 }

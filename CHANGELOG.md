@@ -6,6 +6,39 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
+## [1.5.0-alpha.1] - 2026-12-28
+
+### Added
+
+- CLI 标签页通过 `connectorAccounts` 通用注册表只读展示已注册的 CLI 连接器（含三方实现）的连接器名称与包名；官方飞书、企业微信、钉钉、腾讯会议额外补充命令名。安装、可执行路径与账号仍由连接器管理，本地手写条目与官方命令同名时会标出提示。
+- 补齐插件元数据与多语言文档：提供 `locale/*.json`、`docs/DETAIL.md` 与本地化元信息导出，插件市场与设置页可以展示中英文名称和说明。
+
+### Fixed
+
+- 数据统计的 CLI 分类收窄为已登记 CLI：重写 shell 命令提取逻辑，跳过引号、heredoc、重定向、注释、变量赋值和 shell 内建/控制结构，`git`、`pnpm`、`node` 等普通系统命令归回「工具」统计；同一次调用内只统计真实命令，旧脏缓存失效后重新补录即可重建。
+- 数据统计的统计口径说明改为跟随对应区域展示：KPI 卡片附短提示，模式 × 场景分布附分类口径，CLI 排行选中时附 CLI 专属口径，移除集中式大块说明，便于按功能阅读。
+- 修复宽屏下能力面板标题、标签栏与内容区域左边缘不一致的问题：标签栏不再单独覆盖最大宽度约束，与标题和内容区使用同一居中宽度。
+
+- 数据统计的「补录历史会话」入口从页头操作区移到「覆盖会话」KPI 卡片内，可在查看覆盖会话数时直接触发补录，补录期间按钮显示进行中状态并禁止重复点击。
+- 数据统计里的内置模式改用与用户选择时一致的本地化名称（标准模式 / 聊天模式 / PTC 模式 / 极简模式 / 创造模式），不再显示 `standard`、`chat`、`cordis` 等原始 ID；自定义模式名称保持原样。
+- 会话上下文面板的搜索现在只筛选当前选中的标签页（技能 / MCP / 工具）：搜索时标签页保持可见、可直接切换且关键词不丢失，匹配计数也按当前标签页统计。
+- 兼容 DSH 0.4：设置读写改走宿主的 Config 与 `configEditor.edit()`，保留宿主校验和配置文件结构；宿主未提供可用配置编辑器时返回明确的 503，而不是静默丢失写入。
+- 兼容 DSH 0.4：打开技能来源目录重新走宿主的桌面文件服务（`desktopFiles`），沙箱路径校验与部署的"禁止本机打开"策略恢复生效，不再悄悄回退到插件自己的打开器。
+- 兼容 DSH 0.4：适配工具注册表把 `registered()` 改名为 `getRegistration()` 的变化，预设与 MCP 的能力清单继续按模型实际可见的工具列出（PTC 模式下不再退化成只剩 `run_code`），工具关闭后的调用拦截也继续覆盖 Agent 自有工具与 MCP 工具。
+- 兼容 DSH 0.4：MCP 列表与重载统一走宿主的 `mcpManager`，宿主已声明但暂时没有在线工具的服务器如实显示为不可用，并可一键重试连接。
+- 兼容 DSH 0.4：拦截统计与洞察索引统一存入宿主的 `storageDomain`；旧版 `$DSH_HOME/capability-panel/stats.jsonl` 首次读取时一次性导入并重命名为 `stats.jsonl.migrated`。
+- 兼容 DSH 0.4：数据路由改由宿主 `webServer` 注册并沿用宿主认证，JSON 响应固定 `no-store`，不再依赖插件自带的 loopback 判断；Agent 销毁时清理其会话队列与状态。
+- 兼容 DSH 0.4：客户端交互控件统一改用 DSH 导出的 UI 包（`@deepseek-ai/dsh-client-ui-primitives/client`）中的 Switch、Input、SegmentedTabs、Tooltip 与 Menu，移除 Base UI 依赖；折叠与锚定弹层用本地原生语义实现，不再依赖宿主内部 store 包。设置页自动表单按官方字段关闭，并把设置写入入口收敛到 Host 端统一访问层。
+
+### Removed
+
+- 移除 DSH 0.3 及更早版本的兼容代码、旧设置读取、旧导入路径与自建打开器/loopback 模块；最低支持版本为 DSH 0.4.0-rc.1。
+
+### Internal
+
+- 依赖声明收敛到 DSH 0.4（`engines.dsh` 与 peer 为 `^0.4.0-rc.1`），客户端改回以 peer/dev 方式依赖官方导出的 UI 包 `@deepseek-ai/dsh-client-ui-primitives`，移除 `@base-ui/react` 并同步锁文件。
+- 当前工作树测试 700+（排除嵌套 worktree 副本），补齐生命周期、配置编辑器、存储迁移、MCP 不可用服务器、清理竞态等用例并通过 100% 覆盖率门禁；CI 增加构建、打包与在隔离 DSH 0.4 环境中真实安装的冒烟校验，四语言 README 同步更新。
+
 ## [1.4.3] - 2026-11-27
 
 ### Fixed

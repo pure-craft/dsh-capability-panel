@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { apply } from '../../src/index.js';
+import { installConfig } from './host-config.js';
 
 type Handler = (req: unknown, res: unknown) => Promise<void> | void;
 type Guard = (execution: unknown) => string | undefined;
@@ -44,7 +45,7 @@ function bootHost(options: { schemas?: { name: string; description: string }[]; 
       get: (name: string) => Promise.resolve({ name, description: 'd', content: 'c' }),
     },
     tools: {
-      schemas: () =>
+      getAll: () =>
         options.schemas ?? [
           { name: 'bash', description: 'run a shell command' },
           { name: 'read', description: 'read a file' },
@@ -68,7 +69,7 @@ function bootHost(options: { schemas?: { name: string; description: string }[]; 
 
   const toolService = ctx.tools;
   if (options.startWithoutTools === true) delete (ctx as Partial<typeof ctx>).tools;
-  apply(ctx as never);
+  apply(ctx as never, installConfig(ctx));
   for (const factory of effects) factory();
 
   const route = routes[0];
@@ -142,8 +143,9 @@ describe('the guard denies a masked tool that is called anyway', () => {
     expect(denial).toMatch(/re-enable/);
   });
 
-  it('allows a tool that is not masked', () => {
+  it('allows a tool that is not masked', async () => {
     const host = bootHost();
+    await disable(host.route.handler, 'system-tool', 'bash');
     expect(host.getGuard()?.({ agent: { id: 's1' }, name: 'read' })).toBeUndefined();
   });
 

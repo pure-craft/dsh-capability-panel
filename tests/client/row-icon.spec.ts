@@ -1,8 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-
-// The real primitives package imports CSS and cannot run under Node; the shared
-// stub defines every name icons.ts touches (both host generations' spellings).
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => (await import('./primitives-stub.js')).primitivesStub);
+import { describe, expect, it } from 'vitest';
 
 import { IconCordisPlugin, IconSkill, IconSparkle } from '../../src/client/icons.js';
 import { serverRowIcon, skillRowIcon, toolRowIcon } from '../../src/client/row-icon.js';

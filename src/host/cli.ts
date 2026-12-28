@@ -1,8 +1,68 @@
 import { randomUUID } from 'node:crypto';
-import { CLI_MAX_USAGE, type CliDocument } from '../cli-contract.js';
+import { CLI_MAX_USAGE, type CliConnector, type CliDocument } from '../cli-contract.js';
 import { HttpError } from './errors.js';
 import type { ToolkitSettingsAccess } from './settings-scope.js';
-import type { HostServices, PromptAssemblyInput, ToolkitSettings } from './types.js';
+import type { ConnectorAccountEntryLike, ConnectorLocalizedText, HostServices, PromptAssemblyInput, ToolkitSettings } from './types.js';
+
+/** Command names we can enrich for known official connectors; never a discovery gate. */
+const OFFICIAL_CLI_PROGRAMS = new Map<string, string>([
+  ['@deepseek-ai/dsh-feishu', 'lark-cli'],
+  ['@deepseek-ai/dsh-wecom', 'wecom-cli'],
+  ['@deepseek-ai/dsh-dingtalk', 'dws'],
+  ['@deepseek-ai/dsh-tencent-meeting', 'tmeet'],
+]);
+
+function cleanTitle(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
+}
+
+function connectorTitle(title: ConnectorLocalizedText | undefined, fallback: string): Pick<CliConnector, 'name' | 'nameZh'> {
+  if (typeof title === 'string') return { name: cleanTitle(title, fallback) };
+  if (title === undefined) return { name: fallback };
+  const name = cleanTitle(title.en, fallback);
+  const zhCandidate = typeof title.zh === 'string' ? title.zh : title['zh-CN'];
+  const nameZh = cleanTitle(zhCandidate, name);
+  return nameZh === name ? { name } : { name, nameZh };
+}
+
+/**
+ * Discover CLI connectors from the public connector account registry. Every
+ * connector registered through `ctx.cliAccounts.register()` exposes an account
+ * whose key is its package name, including third-party connectors; MCP
+ * accounts use `mcp:<server>` and are skipped. The known official map above
+ * only enriches command names that the account view does not carry.
+ */
+export async function readCliConnectors(ctx: HostServices): Promise<readonly CliConnector[]> {
+  try {
+    const service = ctx.get('connectorAccounts', false);
+    if (service === undefined) return [];
+    let entries: readonly ConnectorAccountEntryLike[] = [];
+    const controller = new AbortController();
+    try {
+      for await (const view of service.watch(controller.signal)) {
+        entries = view.accounts;
+        break;
+      }
+    } finally {
+      controller.abort();
+    }
+    const found = new Map<string, CliConnector>();
+    for (const entry of entries) {
+      const packageName = entry.packageName;
+      if (packageName === undefined || entry.key !== packageName) continue;
+      const program = OFFICIAL_CLI_PROGRAMS.get(packageName);
+      found.set(packageName, {
+        packageName,
+        ...connectorTitle(entry.copy === undefined ? undefined : entry.copy.title, packageName),
+        ...(program === undefined ? {} : { program }),
+      });
+    }
+    return [...found.values()].sort((a, b) => a.packageName.localeCompare(b.packageName));
+  } catch {
+    // The connector registry may be mid-reload; show no providers rather than failing the CLI tab.
+    return [];
+  }
+}
 
 function document(settings: ToolkitSettings): CliDocument {
   return settings.cli ?? { revision: '0', entries: [] };
@@ -19,7 +79,9 @@ export function createCliRegistry(ctx: HostServices, access: ToolkitSettingsAcce
     write(request: CliDocument): Promise<CliDocument> {
       return access.serialize(async () => {
         const settings = scope();
-        if (ctx.get('settings', false)?.writable === false) throw new HttpError(403, 'CLI registry settings are read-only');
+        if (ctx.get('configEditor', false) === undefined || ctx.fiber?.entry === undefined) {
+          throw new HttpError(403, 'CLI registry settings are read-only');
+        }
         const stored = settings.get();
         const previous = document(stored);
         if (request.revision !== previous.revision) {

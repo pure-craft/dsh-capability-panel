@@ -1,8 +1,14 @@
-import type { InsightPreset, InsightUsage, InsightsBackfillResult, InsightsPayload, InsightsQuery } from '../insights-contract.js';
-import { applyInsights, createInsightsDefinition, initInsights, INSIGHTS_KEY, insightsStateSchema, recordOf } from './insights-fold.js';
-import type { InsightsEvent, InsightsHeader, InsightsState } from './insights-fold.js';
-
+import type {
+  InsightCategory, InsightDay, InsightInventory, InsightMode, InsightModeTotals, InsightUsage,
+  InsightsBackfillResult, InsightsPayload, InsightsQuery, InsightsRange,
+} from '../insights-contract.js';
+import { DEFAULT_INSIGHTS_RANGE, INSIGHT_CATEGORIES } from '../insights-contract.js';
+import type { PresetToolPayload } from '../preset-contract.js';
+import { applyInsights, createInsightsDefinition, initInsights,
+  INSIGHTS_STATE_VERSION, normalizeInsightsState, readableInsightsStateSchema, SHELL_TOOL_NAMES, UTC_DAY_MS } from './insights-fold.js';
+import type { InsightsEvent, InsightsHeader, InsightsState, ReadableInsightsState, UsageByKind } from './insights-fold.js';
 import { createInsightsStore } from './insights-store.js';
+import type { CliRegistrySource, RegisteredCli } from './cli-registry.js';
 
 interface SessionRecord { header: InsightsHeader }
 function headerIdentity(header: InsightsHeader): string { return JSON.stringify(header); }
@@ -11,14 +17,11 @@ interface ProjectionHandle {
   stateOf(session: LiveSession): unknown;
   dispose(): void | Promise<void>;
 }
-type ProjectionRegistration = (() => void | Promise<void>) | PromiseLike<ProjectionHandle>;
+type ProjectionRegistration = PromiseLike<ProjectionHandle> & (() => void | Promise<void>);
 interface Projections {
   register(definition: ReturnType<typeof createInsightsDefinition>): ProjectionRegistration;
-  stateOf?(session: LiveSession, key: string): unknown;
-  getProjectionsFromCache?(header: InsightsHeader, keys: readonly string[]): unknown;
 }
 interface Query { listSessions(signal?: AbortSignal): Promise<SessionRecord[]> }
-interface LegacyCache { cachedSnapshot?(header: InsightsHeader, keys: readonly string[]): unknown }
 interface Persistence {
   stat(id: string): Promise<{ revision: string; eventCount?: number } | undefined>;
   open(id: string, access: 'read', options: { signal?: AbortSignal | undefined }): Promise<{
@@ -28,17 +31,118 @@ interface Persistence {
   }>;
 }
 export interface InsightsContext { get(name: string, strict?: boolean): unknown }
-interface Cell { state: InsightsState; next: number; complete: boolean; revision: string }
-function parsedState(value: unknown): InsightsState | undefined {
-  const result = insightsStateSchema.safeParse(value);
+export interface PresetCatalog { list(): Promise<PresetToolPayload> }
+interface Cell { state: InsightsState; next: number; complete: boolean; revision: string; dated: boolean }
+interface ModeWindow { firstDay: number; lastDay: number }
+type Counter = Record<string, { count: number; lastUsed: number | null }>;
+type SplitUsage = Record<InsightCategory, Counter>;
+
+function parsedState(value: unknown): ReadableInsightsState | undefined {
+  const result = readableInsightsStateSchema.safeParse(value);
   return result.success ? result.data : undefined;
-}
-function rows(values: Record<string, { count: number; lastUsed: number | null }>): InsightUsage[] {
-  return Object.entries(values).map(([name, value]) => ({ name, ...value })).sort((a, b) => a.name.localeCompare(b.name));
 }
 function latest(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : Math.max(a, b);
 }
+function emptyModeUsage(): UsageByKind { return { tools: {}, skills: {}, cli: {} }; }
+function emptySplit(): SplitUsage { return { tools: {}, mcp: {}, skills: {}, cli: {} }; }
+function combineSplit(target: SplitUsage, source: SplitUsage): void {
+  combineCounter(target.tools, source.tools);
+  combineCounter(target.mcp, source.mcp);
+  combineCounter(target.skills, source.skills);
+  combineCounter(target.cli, source.cli);
+}
+function emptyTotals(): InsightModeTotals { return { skills: 0, mcp: 0, tools: 0, cli: 0 }; }
+function totalOf(totals: InsightModeTotals): number { return INSIGHT_CATEGORIES.reduce((sum, key) => sum + totals[key], 0); }
+function sumCounter(values: Counter): number { return Object.values(values).reduce((sum, value) => sum + value.count, 0); }
+function combineCounter(target: Counter, source: Counter): void {
+  for (const [name, value] of Object.entries(source)) {
+    const previous = Object.hasOwn(target, name) ? target[name] : undefined;
+    Object.defineProperty(target, name, { enumerable: true, configurable: true,
+      value: { count: (previous?.count ?? 0) + value.count, lastUsed: latest(previous?.lastUsed ?? null, value.lastUsed) } });
+  }
+}
+function combineModeUsage(target: UsageByKind, source: UsageByKind): void {
+  combineCounter(target.tools, source.tools);
+  combineCounter(target.skills, source.skills);
+  combineCounter(target.cli, source.cli);
+}
+function windowFor(range: InsightsRange, now: number): ModeWindow | undefined {
+  if (range === 'all') return undefined;
+  const lastDay = Math.floor(now / UTC_DAY_MS);
+  return { firstDay: lastDay - (range === '7d' ? 6 : 29), lastDay };
+}
+function modeUsageFor(state: InsightsState, window: ModeWindow | undefined, dated: boolean): Record<string, UsageByKind> | undefined {
+  if (window === undefined) return state.modes;
+  if (!dated) return undefined;
+  const result: Record<string, UsageByKind> = {};
+  for (const [day, bucket] of Object.entries(state.daily)) {
+    const number = Number(day);
+    if (number < window.firstDay || number > window.lastDay) continue;
+    for (const [key, usage] of Object.entries(bucket.modes)) {
+      const target = result[key] ?? emptyModeUsage();
+      result[key] = target;
+      combineModeUsage(target, usage);
+    }
+  }
+  return result;
+}
+
+/**
+ * Split raw tool/CLI counters into user-facing capability categories.
+ * Registered CLIs claim shell calls up to their recorded match count; the
+ * remaining shell calls stay visible under their tool name. Raw system
+ * commands never leave projection state for the CLI category.
+ */
+function splitModeUsage(raw: UsageByKind, registered: ReadonlySet<string>): SplitUsage {
+  const tools: Counter = {};
+  const mcp: Counter = {};
+  const cli: Counter = {};
+  const skills: Counter = { ...raw.skills };
+  for (const [name, value] of Object.entries(raw.cli)) {
+    if (registered.has(name)) cli[name] = value;
+  }
+  let matched = sumCounter(cli);
+  for (const [name, value] of Object.entries(raw.tools)) {
+    if (name === 'skill') continue;
+    if (name.startsWith('mcp__')) { mcp[name] = value; continue; }
+    if (SHELL_TOOL_NAMES.has(name)) {
+      const consumed = Math.min(value.count, matched);
+      matched -= consumed;
+      if (value.count > consumed) tools[name] = { count: value.count - consumed, lastUsed: value.lastUsed };
+      continue;
+    }
+    tools[name] = value;
+  }
+  return { tools, mcp, cli, skills };
+}
+function categoryTotals(split: SplitUsage): InsightModeTotals {
+  return { skills: sumCounter(split.skills), mcp: sumCounter(split.mcp), tools: sumCounter(split.tools), cli: sumCounter(split.cli) };
+}
+function usageRows(values: Counter, removed: (name: string) => boolean): InsightUsage[] {
+  return Object.entries(values).map(([name, value]) => ({
+    name, count: value.count, lastUsed: value.lastUsed, removed: removed(name),
+  })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+function inventoryFor(entry: PresetToolPayload['presets'][number] | undefined, cli: readonly string[] | null): InsightInventory | null {
+  if (entry === undefined || entry.broken !== undefined) return null;
+  return {
+    tools: entry.systemTools.map(tool => tool.name)
+      .filter(name => name !== 'skill' && !name.startsWith('mcp__') && !SHELL_TOOL_NAMES.has(name)),
+    mcp: entry.mcp.flatMap(server => server.tools.map(tool => tool.name)),
+    skills: entry.skills.map(skill => skill.name),
+    cli,
+  };
+}
+function cliInventory(globalCli: readonly RegisteredCli[] | undefined, presetId: string): readonly string[] | null {
+  if (globalCli === undefined) return null;
+  const names = new Set<string>();
+  for (const entry of globalCli) {
+    if (entry.presetIds === undefined || entry.presetIds.includes(presetId)) names.add(entry.name);
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
 type ProjectionReadiness = { handle?: ProjectionHandle } | { error: unknown };
 interface RegisteredProjection {
   service: Projections;
@@ -46,26 +150,25 @@ interface RegisteredProjection {
   release(): Promise<void>;
 }
 function attachProjection(service: Projections): RegisteredProjection {
+  // DSH 0.4 returns a callable thenable whose awaited value is the handle.
+  // Calling the registration is deprecated; release via `handle.dispose()`.
   const registration = service.register(createInsightsDefinition());
-  // Transitional hosts return a callable thenable. Prefer its awaited handle
-  // over the deprecated callable ABI whenever the registration is awaitable.
-  if (typeof registration === 'function' && !('then' in registration)) {
-    return { service, ready: Promise.resolve({}), async release() { await registration(); } };
-  }
-  const ready: Promise<ProjectionReadiness> = Promise.resolve(registration as PromiseLike<ProjectionHandle>).then(
+  const ready: Promise<ProjectionReadiness> = Promise.resolve(registration).then(
     handle => ({ handle }), (error: unknown) => ({ error }),
   );
   return { service, ready, async release() {
     const result = await ready;
-    if ('handle' in result) await result.handle?.dispose();
+    if ('handle' in result) await result.handle.dispose();
   } };
 }
-export function createInsightsController(ctx: InsightsContext) {
+
+export function createInsightsController(ctx: InsightsContext, now = Date.now, catalogSource?: PresetCatalog, cliSource?: CliRegistrySource) {
   const cells = new Map<string, Cell>();
   const store = createInsightsStore(ctx);
   let active = false;
   let disposed = false;
   let registered: RegisteredProjection | undefined;
+
   function projections(): RegisteredProjection | undefined {
     if (disposed) return undefined;
     const service = ctx.get('sessionProjections', false) as Projections | undefined;
@@ -78,6 +181,7 @@ export function createInsightsController(ctx: InsightsContext) {
     return registered;
   }
   try { projections(); } catch { /* Optional services can still be mounting. */ }
+
   async function source(query: InsightsQuery, signal?: AbortSignal) {
     const service = ctx.get('sessionQuery', false) as Query | undefined;
     if (service === undefined) throw new Error('Session history listing is unavailable');
@@ -87,59 +191,108 @@ export function createInsightsController(ctx: InsightsContext) {
     if (query.scope === 'workspace' && cwd === null) throw new Error('Workspace session directory is unknown');
     return { records: records.filter(row => query.scope === 'global' || row.header.cwd === cwd), cwd };
   }
-  async function stateFor(header: InsightsHeader, warnings: string[]): Promise<{ state?: InsightsState; complete: boolean }> {
+
+  async function stateFor(header: InsightsHeader, warnings: string[], range: InsightsRange):
+  Promise<{ state?: InsightsState; dated: boolean; complete: boolean }> {
+    interface Candidate { state: InsightsState; dated: boolean; next: number; complete: boolean }
+    let best: Candidate | undefined;
+    function consider(candidate: Candidate): void {
+      if (range !== 'all' && best !== undefined && candidate.dated !== best.dated) {
+        if (candidate.dated) best = candidate;
+        return;
+      }
+      if (best === undefined || candidate.next > best.next
+        || (candidate.next === best.next && ((candidate.dated && !best.dated) || (candidate.complete && !best.complete)))) {
+        best = candidate;
+      }
+    }
+
     const agents = ctx.get('agents', false) as { get(id: string): { session?: LiveSession } | undefined } | undefined;
     const live = agents?.get(header.id)?.session;
-    let projection: RegisteredProjection | undefined;
     try {
       const registration = projections();
       if (registration !== undefined) {
         const ready = await registration.ready;
         if ('error' in ready) throw ready.error;
-        if (registration === registered) {
-          projection = registration;
-          if (live !== undefined) {
-            const state = parsedState(ready.handle !== undefined
-              ? ready.handle.stateOf(live)
-              : projection.service.stateOf?.(live, INSIGHTS_KEY));
-            if (state !== undefined) return { state, complete: !state.limited };
+        if (registration === registered && live !== undefined && ready.handle !== undefined) {
+          const readable = parsedState(ready.handle.stateOf(live));
+          if (readable !== undefined) {
+            const normalized = normalizeInsightsState(readable);
+            if (normalized.dated) return { state: normalized.state, dated: true, complete: true };
+            consider({ state: normalized.state, dated: false, next: live.seq, complete: true });
           }
         }
       }
     } catch (error) {
       warnings.push(`Session ${header.id}: ${String(error)}`);
     }
+
     const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
     const cell = cells.get(header.id);
     if (cell !== undefined) {
       const stat = await persistence?.stat(header.id);
-      if (stat?.revision === cell.revision) return { state: cell.state, complete: cell.complete && !cell.state.limited };
-      cells.delete(header.id);
+      if (stat?.revision === cell.revision) {
+        if (cell.complete) return { state: cell.state, dated: cell.dated, complete: true };
+        consider({ state: cell.state, dated: cell.dated, next: cell.next, complete: false });
+      } else cells.delete(header.id);
     }
-    let state: InsightsState | undefined;
+
     try {
-      const modern = projection?.service;
-      const snapshot = recordOf(modern?.getProjectionsFromCache !== undefined
-        ? modern.getProjectionsFromCache(header, [INSIGHTS_KEY])
-        : (ctx.get('sessionProjectionCache', false) as LegacyCache | undefined)?.cachedSnapshot?.(header, [INSIGHTS_KEY]));
-      state = parsedState(recordOf(snapshot['values'])[INSIGHTS_KEY]);
-    } catch (error) {
-      // A cache failure need not prevent use of the plugin's own saved state,
-      // or stop a user-requested backfill from rebuilding it.
-      warnings.push(`Session ${header.id}: ${String(error)}`);
-    }
-    if (state === undefined) {
       const stored = await store.get(header.id);
-      if (stored?.header === headerIdentity(header)) state = stored.state;
-    }
-    // A persisted checkpoint is a lower bound: the listing has no current log cursor.
-    return { ...(state === undefined ? {} : { state }), complete: false };
+      if (stored?.header === headerIdentity(header)) {
+        const normalized = normalizeInsightsState(stored.state);
+        if (stored.revision === undefined) {
+          // Stores written before revision tracking exist only for fully
+          // replayed sessions; treat them as complete to avoid re-indexing.
+          consider({ state: normalized.state, dated: normalized.dated, next: stored.next, complete: true });
+        } else if (stored.complete === true) {
+          const stat = await persistence?.stat(header.id);
+          consider({ state: normalized.state, dated: normalized.dated, next: stored.next, complete: stat?.revision === stored.revision });
+        } else {
+          consider({ state: normalized.state, dated: normalized.dated, next: stored.next, complete: false });
+        }
+      }
+    } catch (error) { warnings.push(`Session ${header.id}: ${String(error)}`); }
+    return best ?? { dated: false, complete: false };
   }
+
+  async function catalogModes(warnings: string[]): Promise<{ presets: PresetToolPayload['presets']; checked: boolean }> {
+    if (catalogSource === undefined) return { presets: [], checked: false };
+    try { return { presets: (await catalogSource.list()).presets, checked: true }; } catch (error) {
+      warnings.push(`Preset catalog: ${String(error)}`);
+      return { presets: [], checked: false };
+    }
+  }
+
   async function read(query: InsightsQuery): Promise<InsightsPayload> {
     const warnings: string[] = [];
-    const tools: Record<string, { count: number; lastUsed: number | null }> = {};
-    const skills: typeof tools = {};
-    const presets = new Map<string | null, InsightPreset>();
+    const range = query.range ?? DEFAULT_INSIGHTS_RANGE;
+    const window = windowFor(range, now());
+    const totalsByMode = new Map<string, SplitUsage>();
+    const sessionsByMode = new Map<string, number>();
+    const lastUsedByMode = new Map<string, number | null>();
+    const dayAgg = new Map<number, Record<string, InsightModeTotals>>();
+    const workspaceCli = new Map<string, readonly RegisteredCli[]>();
+    let globalCli: readonly RegisteredCli[] | undefined;
+    if (cliSource !== undefined) {
+      try { globalCli = await cliSource.global(); } catch (error) { warnings.push(`CLI registry: ${String(error)}`); }
+    }
+    async function registeredFor(header: InsightsHeader): Promise<ReadonlySet<string>> {
+      const names = new Set<string>();
+      for (const entry of globalCli ?? []) names.add(entry.name);
+      if (cliSource === undefined) return names;
+      const key = header.cwd ?? '';
+      let local = workspaceCli.get(key);
+      if (local === undefined) {
+        try { local = await cliSource.workspace(header.cwd); } catch (error) {
+          warnings.push(`CLI registry for ${key}: ${String(error)}`);
+          local = [];
+        }
+        workspaceCli.set(key, local);
+      }
+      for (const entry of local) names.add(entry.name);
+      return names;
+    }
     let knownSessions = 0;
     let indexedSessions = 0;
     let complete = true;
@@ -150,41 +303,110 @@ export function createInsightsController(ctx: InsightsContext) {
       knownSessions = listing.records.length;
       for (const { header } of listing.records) {
         try {
-          const result = await stateFor(header, warnings);
-          complete &&= result.complete;
+          const result = await stateFor(header, warnings, range);
           const state = result.state;
+          complete &&= result.complete && state !== undefined && !state.limited;
           if (state === undefined) continue;
+          const selected = modeUsageFor(state, window, result.dated);
+          if (selected === undefined) { complete = false; continue; }
+          if (window !== undefined) {
+            complete &&= !state.undated && (state.droppedThroughDay === null || state.droppedThroughDay < window.firstDay);
+          }
+          const registered = await registeredFor(header);
           indexedSessions++;
-          const old = presets.get(state.presetId);
-          const all = [...Object.values(state.tools), ...Object.values(state.skills)];
-          presets.set(state.presetId, {
-            presetId: state.presetId, sessions: (old?.sessions ?? 0) + 1,
-            toolCalls: (old?.toolCalls ?? 0) + Object.values(state.tools).reduce((n, v) => n + v.count, 0),
-            skillCalls: (old?.skillCalls ?? 0) + Object.values(state.skills).reduce((n, v) => n + v.count, 0),
-            lastUsed: all.reduce((n: number | null, v) => latest(n, v.lastUsed), old?.lastUsed ?? null),
-          });
-          if (query.presetId !== undefined && state.presetId !== query.presetId) continue;
-          for (const kind of ['tools', 'skills'] as const) {
-            const target = kind === 'tools' ? tools : skills;
-            for (const [name, value] of Object.entries(state[kind])) {
-              const previous = Object.hasOwn(target, name) ? target[name] : undefined;
-              Object.defineProperty(target, name, { value: { count: (previous?.count ?? 0) + value.count,
-                lastUsed: latest(previous?.lastUsed ?? null, value.lastUsed) }, enumerable: true, configurable: true });
+          for (const [key, usage] of Object.entries(selected)) {
+            const split = splitModeUsage(usage, registered);
+            const target = totalsByMode.get(key) ?? emptySplit();
+            totalsByMode.set(key, target);
+            combineSplit(target, split);
+            sessionsByMode.set(key, (sessionsByMode.get(key) ?? 0) + 1);
+            let last: number | null = lastUsedByMode.get(key) ?? null;
+            for (const counter of [split.tools, split.skills, split.cli, split.mcp]) {
+              for (const value of Object.values(counter)) last = latest(last, value.lastUsed);
+            }
+            lastUsedByMode.set(key, last);
+          }
+          for (const [day, bucket] of Object.entries(state.daily)) {
+            const dayNumber = Number(day);
+            if (window !== undefined && (dayNumber < window.firstDay || dayNumber > window.lastDay)) continue;
+            let modes = dayAgg.get(dayNumber);
+            if (modes === undefined) { modes = {}; dayAgg.set(dayNumber, modes); }
+            for (const [key, usage] of Object.entries(bucket.modes)) {
+              const prior = modes[key] ?? emptyTotals();
+              const add = categoryTotals(splitModeUsage(usage, registered));
+              modes[key] = { skills: prior.skills + add.skills, mcp: prior.mcp + add.mcp, tools: prior.tools + add.tools, cli: prior.cli + add.cli };
             }
           }
         } catch (error) { complete = false; warnings.push(`Session ${header.id}: ${String(error)}`); }
       }
     } catch (error) { complete = false; warnings.push(String(error)); }
+
+    const catalog = await catalogModes(warnings);
+    const catalogById = new Map(catalog.presets.map(entry => [entry.id, entry]));
+    const modeKeys = new Set<string>([...totalsByMode.keys(), ...catalogById.keys()]);
+    const filterKey = query.presetId === undefined ? undefined : query.presetId;
+    const modes: InsightMode[] = [];
+    for (const key of modeKeys) {
+      if (filterKey !== undefined && key !== filterKey) continue;
+      const presetId = key === '' ? null : key;
+      const entry = presetId === null ? undefined : catalogById.get(presetId);
+      const split = totalsByMode.get(key) ?? emptySplit();
+      const inventory = presetId === null ? null : inventoryFor(entry, cliInventory(globalCli, presetId));
+      const missingPreset = catalog.checked && presetId !== null && entry === undefined;
+      const categoryRows = (category: InsightCategory): InsightUsage[] => {
+        const values = split[category];
+        const allowed = inventory === null || category === 'cli' ? null : new Set(inventory[category]);
+        if (allowed !== null && category === 'tools') for (const shell of SHELL_TOOL_NAMES) allowed.add(shell);
+        return usageRows(values, name => missingPreset || (allowed !== null && !allowed.has(name)));
+      };
+      const usage = {
+        skills: categoryRows('skills'), mcp: categoryRows('mcp'), tools: categoryRows('tools'), cli: categoryRows('cli'),
+      };
+      modes.push({
+        presetId, label: entry?.name ?? presetId ?? '',
+        available: presetId === null || (entry !== undefined && entry.broken === undefined),
+        sessions: sessionsByMode.get(key) ?? 0,
+        lastUsed: lastUsedByMode.get(key) ?? null,
+        totals: { skills: sumCounter(split.skills), mcp: sumCounter(split.mcp), tools: sumCounter(split.tools), cli: sumCounter(split.cli) },
+        usage, inventory,
+      });
+    }
+    modes.sort((a, b) => (totalOf(b.totals) - totalOf(a.totals))
+      || a.label.localeCompare(b.label) || String(a.presetId).localeCompare(String(b.presetId)));
+
+    const days: InsightDay[] = [];
+    if (window !== undefined) {
+      for (let day = window.firstDay; day <= window.lastDay; day++) {
+        const observed = dayAgg.get(day) ?? {};
+        const modesForDay: Record<string, InsightModeTotals> = {};
+        for (const [key, totals] of Object.entries(observed)) {
+          if (filterKey === undefined || key === filterKey) modesForDay[key] = totals;
+        }
+        days.push({ day, modes: modesForDay });
+      }
+    } else {
+      for (const day of [...dayAgg.keys()].sort((a, b) => a - b)) {
+        const observed = dayAgg.get(day)!;
+        const modesForDay: Record<string, InsightModeTotals> = {};
+        for (const [key, totals] of Object.entries(observed)) {
+          if (filterKey === undefined || key === filterKey) modesForDay[key] = totals;
+        }
+        days.push({ day, modes: modesForDay });
+      }
+    }
+
     complete &&= indexedSessions === knownSessions;
-    return { scope: query.scope, cwd, presetId: query.presetId ?? null,
+    return { scope: query.scope, cwd, presetId: query.presetId ?? null, range,
       coverage: { knownSessions, indexedSessions, complete, unknown: !complete },
-      tools: rows(tools), skills: rows(skills), presets: [...presets.values()], warnings };
+      modes, days, warnings };
   }
+
   async function backfill(query: InsightsQuery, signal?: AbortSignal): Promise<InsightsBackfillResult> {
-    if (active || disposed) return { processedSessions: 0, remainingSessions: 0, warnings: ['Backfill is already active or disposed'] };
+    if (active || disposed) return { processedSessions: 0, remainingSessions: 0, skippedSessions: 0, warnings: ['Backfill is already active or disposed'] };
     active = true;
     let processedSessions = 0;
     let remainingSessions = 0;
+    let skippedSessions = 0;
     const warnings: string[] = [];
     try {
       const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
@@ -194,8 +416,8 @@ export function createInsightsController(ctx: InsightsContext) {
       let visited = 0;
       for (const { header } of records) {
         if (signal?.aborted === true || disposed) { remainingSessions++; continue; }
-        const existing = await stateFor(header, warnings);
-        if (existing.complete) continue;
+        const existing = await stateFor(header, warnings, 'all');
+        if (existing.complete && existing.state !== undefined && existing.dated) { skippedSessions++; continue; }
         remainingSessions++;
         if (budget <= 0 || visited >= 20) continue;
         visited++;
@@ -205,7 +427,7 @@ export function createInsightsController(ctx: InsightsContext) {
           const handle = await persistence.open(header.id, 'read', { signal });
           try {
             let cell = cells.get(header.id);
-            if (cell?.revision !== stat.revision) cell = { state: initInsights(handle.header, handle.inheritedEventCount), next: 0, complete: false, revision: stat.revision };
+            if (cell?.revision !== stat.revision) cell = { state: initInsights(handle.header, handle.inheritedEventCount), next: 0, complete: false, revision: stat.revision, dated: true };
             while (budget > 0 && !cell.complete && !Boolean(signal?.aborted) && !disposed) {
               const length = Math.min(100, budget);
               const { events } = await handle.read(cell.next, length, { signal });
@@ -222,15 +444,16 @@ export function createInsightsController(ctx: InsightsContext) {
             if (after?.revision !== stat.revision) { cells.delete(header.id); continue; }
             if (cell.complete) {
               processedSessions++; remainingSessions--;
-              await store.put(header.id, { header: headerIdentity(handle.header), state: cell.state, next: cell.next });
+              await store.put(header.id, { header: headerIdentity(handle.header), stateVersion: INSIGHTS_STATE_VERSION, state: cell.state, next: cell.next, revision: stat.revision, complete: true });
             }
           } finally { await handle.close(); }
         } catch (error) { cells.delete(header.id); warnings.push(`Session ${header.id}: ${String(error)}`); }
       }
     } catch (error) { warnings.push(String(error)); }
     finally { active = false; }
-    return { processedSessions, remainingSessions, warnings };
+    return { processedSessions, remainingSessions, skippedSessions, warnings };
   }
+
   return { read, backfill, connect() {
     try { projections(); } catch { /* A later read can retry a mounting service. */ }
   }, async dispose() {

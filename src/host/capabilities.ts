@@ -3,7 +3,7 @@ import type { StatsRecord } from '../stats.js';
 import { groupMcpTools } from '../load-state.js';
 import { HttpError } from './errors.js';
 import { RESERVED_TOOL } from './reserved.js';
-import { hasContributionInventory, visibleToolInventory } from './tool-inventory.js';
+import { visibleToolInventory } from './tool-inventory.js';
 import type {
   AgentLike,
   CapabilityKind,
@@ -78,7 +78,6 @@ function renderDisabledNote(state: SessionCapabilityState): string {
 export function createCapabilityController(
   ctx: HostServices,
   appendStats: (record: StatsRecord) => void,
-  blockedCounts: Record<string, number>,
 ): CapabilityController {
   // Every queued mutation and suspended read belongs to this mount only.
   const lifetime = new AbortController();
@@ -116,10 +115,7 @@ export function createCapabilityController(
       const state = sessionId === null ? undefined : states.get(sessionId);
       const name = typeof execution.name === 'string' ? execution.name : null;
       if (state === undefined || name === null) return undefined;
-      // A 0.3 restriction does not mask contributions owned by the Agent's
-      // own scope. The guard still applies, including to PTC binding calls.
-      const modern = hasContributionInventory(registry);
-      if (!(modern ? disabledToolNames(state).has(name) : state.systemTools.has(name))) return undefined;
+      if (!disabledToolNames(state).has(name)) return undefined;
       return `${GUARD_DENIAL_PREFIX} "${name}" (re-enable from the Capability Panel)`;
     });
     if (guardDispose === undefined) return;
@@ -144,7 +140,6 @@ export function createCapabilityController(
       disabledToolNames(state),
     );
     if (hit === null) return;
-    blockedCounts[hit.name] = (blockedCounts[hit.name] ?? 0) + 1;
     appendStats({ ts: new Date().toISOString(), sessionId: agent.id, kind: hit.kind, name: hit.name });
   });
 
@@ -167,20 +162,20 @@ export function createCapabilityController(
     return { agent, tools };
   };
 
-  const setSkill = async (sessionId: string, name: string, enabled: boolean): Promise<void> => {
-    const state = stateFor(sessionId);
-    const existing = state.skills.get(name);
-    if (enabled && existing !== undefined) {
+  const setSkill = async (sessionId: string, name: string, enabled: boolean): Promise<boolean> => {
+    const existing = states.get(sessionId)?.skills.get(name);
+    if (enabled) {
+      if (existing === undefined) return false;
       existing();
-      state.skills.delete(name);
-      return;
+      states.get(sessionId)!.skills.delete(name);
+      return true;
     }
     const agent = ctx.get('agents', false)?.get(sessionId);
     const scopedSkills = agent?.ctx?.get('skills') as ScopedSkillsRegistry | undefined;
     if (agent === undefined || scopedSkills === undefined) {
       throw new HttpError(agent === undefined ? 404 : 503, agent === undefined ? 'session agent is not available' : 'session skills service is not available');
     }
-    if (enabled || existing !== undefined) return;
+    if (existing !== undefined) return false;
     const skills = ctx.get('skills', false);
     if (skills === undefined) throw new HttpError(503, 'skills service unavailable');
     const cwd = agent.session?.header?.cwd;
@@ -189,6 +184,7 @@ export function createCapabilityController(
     if (original === undefined || typeof original.name !== 'string' || typeof original.description !== 'string' || typeof original.content !== 'string') {
       throw new HttpError(404, `skill "${name}" is not available in this session`);
     }
+    const state = stateFor(sessionId);
     state.skills.set(name, own(scopedSkills.register({
       name: original.name,
       description: original.description,
@@ -207,77 +203,78 @@ export function createCapabilityController(
       invocation: { modelInvocable: false, userInvocable: true },
     })));
     ensurePromptNote(agent, state);
+    return true;
   };
 
-  const setServer = (sessionId: string, server: string, enabled: boolean): void => {
-    const state = stateFor(sessionId);
-    const existing = state.mcpServers.get(server);
+  const setServer = (sessionId: string, server: string, enabled: boolean): boolean => {
+    const current = states.get(sessionId);
+    const existing = current?.mcpServers.get(server);
     if (enabled) {
       // Enabling from the server row must clear EVERY mask under this server:
       // the server-level entry AND any per-tool entries a partial preset
       // default (or per-tool switch) left behind — otherwise the row reads on
       // while those tools stay denied.
       const prefix = `mcp__${server}__`;
+      let changed = false;
+      const state = stateFor(sessionId);
       for (const [name, dispose] of [...state.mcpTools]) {
         if (name.startsWith(prefix)) {
           dispose();
           state.mcpTools.delete(name);
+          changed = true;
         }
       }
       if (existing !== undefined) {
         existing.dispose();
         state.mcpServers.delete(server);
+        changed = true;
       }
-      return;
+      return changed;
     }
     const { agent, tools } = getAgentTools(sessionId);
     const toolService = ctx.get('tools', false);
     if (toolService === undefined) throw new HttpError(503, 'tools service unavailable');
     const prefix = `mcp__${server}__`;
-    const modern = hasContributionInventory(toolService);
     const roster = new Set(visibleToolInventory(toolService).keys());
-    if (modern) {
-      for (const name of visibleToolInventory(toolService, agent).keys()) roster.add(name);
-      const known = toolService.names?.(agent).known;
-      for (const name of existing?.names ?? []) if (known?.has(name) === true) roster.add(name);
-    }
+    for (const name of visibleToolInventory(toolService, agent).keys()) roster.add(name);
+    for (const name of existing?.names ?? []) roster.add(name);
     const names = [...roster].filter((name) => name.startsWith(prefix));
-    if (existing !== undefined && names.every((name) => existing.names.includes(name))) return;
+    if (existing !== undefined && names.every((name) => existing.names.includes(name))) return false;
     if (names.length === 0) throw new HttpError(404, `MCP server "${server}" exposes no tools`);
     // Install the expanded mask before retiring the old one: no permission gap,
     // and an unchanged roster emits no registry events on the trailing sweep.
     const dispose = own(tools.restrict({ deny: names }));
+    const state = stateFor(sessionId);
     state.mcpServers.set(server, { dispose, names });
-    if (modern) ensureGuard();
+    ensureGuard();
     existing?.dispose();
     ensurePromptNote(agent, state);
+    return true;
   };
 
-  const setTool = (sessionId: string, name: string, enabled: boolean, system: boolean): void => {
-    const state = stateFor(sessionId);
-    const map = system ? state.systemTools : state.mcpTools;
-    const existing = map.get(name);
+  const setTool = (sessionId: string, name: string, enabled: boolean, system: boolean): boolean => {
+    const current = states.get(sessionId);
+    const map = system ? current?.systemTools : current?.mcpTools;
+    const existing = map?.get(name);
     if (enabled) {
       // Enabling is a pure state cleanup: an unmasked tool needs no services
       // (a server-row enable may already have swept this tool's mask).
-      if (existing !== undefined) {
-        existing();
-        map.delete(name);
-      }
-      return;
+      if (existing === undefined) return false;
+      existing();
+      map!.delete(name);
+      return true;
     }
-    if (existing !== undefined) return;
+    if (existing !== undefined) return false;
     if (system && name === RESERVED_TOOL) {
       throw new HttpError(409, 'run_code is the reserved Code Mode transport and cannot be restricted');
     }
     const { agent, tools } = getAgentTools(sessionId);
     const toolService = ctx.get('tools', false);
     if (toolService === undefined) throw new HttpError(503, 'tools service unavailable');
-    const modern = hasContributionInventory(toolService);
     const globalNames = visibleToolInventory(toolService);
-    const scopedNames = system || modern ? visibleToolInventory(toolService, agent) : globalNames;
-    const serverMask = !system && modern
-      ? state.mcpServers.get(name.slice('mcp__'.length, name.indexOf('__', 'mcp__'.length)))
+    const scopedNames = visibleToolInventory(toolService, agent);
+    const serverMask = !system
+      ? current?.mcpServers.get(name.slice('mcp__'.length, name.indexOf('__', 'mcp__'.length)))
       : undefined;
     const exists = system
       ? scopedNames.has(name)
@@ -286,21 +283,35 @@ export function createCapabilityController(
       throw new HttpError(404, `${system ? 'system tool' : 'MCP tool'} "${name}" is not available in this session`);
     }
     // Restrictions exempt Agent-owned contributions; the guard covers them.
-    if (system || modern) ensureGuard();
-    map.set(name, modern || globalNames.has(name) ? own(tools.restrict({ deny: [name] })) : () => {});
-    ensurePromptNote(agent, state);
+    ensureGuard();
+    stateFor(sessionId);
+    (system ? states.get(sessionId)!.systemTools : states.get(sessionId)!.mcpTools)
+      .set(name, own(tools.restrict({ deny: [name] })));
+    ensurePromptNote(agent, states.get(sessionId)!);
+    return true;
+  };
+
+  const releaseState = (sessionId: string): void => {
+    const state = states.get(sessionId);
+    if (state === undefined) return;
+    for (const dispose of state.skills.values()) dispose();
+    for (const mask of state.mcpServers.values()) mask.dispose();
+    for (const dispose of state.mcpTools.values()) dispose();
+    for (const dispose of state.systemTools.values()) dispose();
+    state.noteDispose?.();
+    state.skills.clear();
+    state.mcpServers.clear();
+    state.mcpTools.clear();
+    state.systemTools.clear();
+    state.userToggled.clear();
+    delete state.noteDispose;
+    states.delete(sessionId);
   };
 
   ctx.effect(() => () => {
     lifetime.abort();
     mutationQueues.clear();
-    for (const state of states.values()) {
-      for (const dispose of state.skills.values()) dispose();
-      for (const mask of state.mcpServers.values()) mask.dispose();
-      for (const dispose of state.mcpTools.values()) dispose();
-      for (const dispose of state.systemTools.values()) dispose();
-      state.noteDispose?.();
-    }
+    for (const sessionId of [...states.keys()]) releaseState(sessionId);
     states.clear();
   }, 'capability-panel: capability masks');
 
@@ -320,12 +331,10 @@ export function createCapabilityController(
     const scopedTools = agent.ctx?.get('tools') as ScopedToolsRegistry | undefined;
     const toolsService = ctx.get('tools', false);
     if (defaults.tools.length > 0 && scopedTools !== undefined && toolsService !== undefined) {
-      const modern = hasContributionInventory(toolsService);
       const globalNames = new Set(visibleToolInventory(toolsService).keys());
       const scopedNames = visibleToolInventory(toolsService, agent);
-      const known = modern ? toolsService.names?.(agent).known : undefined;
       for (const name of defaults.tools) {
-        if (!modern && !globalNames.has(name)) continue;
+        if (!globalNames.has(name) && !scopedNames.has(name)) continue;
         // MCP defaults are grouped and applied below, one level per server.
         if (name.startsWith('mcp__')) continue;
         // The reserved transport stays reachable no matter what was stored.
@@ -341,14 +350,13 @@ export function createCapabilityController(
       // (one restrict, and the panel's server row reads `mcpServers`, so a
       // full default must land there to display as off); a partial default
       // keeps per-tool entries.
-      const roster = globalNames;
-      if (modern) {
-        for (const name of scopedNames.keys()) roster.add(name);
-        // Preserve previously visible preset-scoped tools after our own mask.
-        for (const name of state?.mcpTools.keys() ?? []) if (known?.has(name) === true) roster.add(name);
-        for (const { names } of state?.mcpServers.values() ?? []) {
-          for (const name of names) if (known?.has(name) === true) roster.add(name);
-        }
+      const roster = new Set(globalNames);
+      for (const name of scopedNames.keys()) roster.add(name);
+      // Preserve previously visible/masked tools so a roster refresh can
+      // re-create masks without needing a private registry name list.
+      for (const name of state?.mcpTools.keys() ?? []) roster.add(name);
+      for (const { names } of state?.mcpServers.values() ?? []) {
+        for (const name of names) roster.add(name);
       }
       const mcpDefaults = defaults.tools.filter((name) => roster.has(name));
       const fullByServer = new Map(groupMcpTools([...roster]).map((group) => [group.server, group.tools]));
@@ -370,7 +378,7 @@ export function createCapabilityController(
           // server-level entry — one owner per server, no double bookkeeping.
           const dispose = own(scopedTools.restrict({ deny: fullNames }));
           st.mcpServers.set(group.server, { dispose, names: fullNames });
-          if (modern) ensureGuard();
+          ensureGuard();
           for (const [name, disposeTool] of [...st.mcpTools]) {
             if (name.startsWith(prefix)) {
               disposeTool();
@@ -385,7 +393,7 @@ export function createCapabilityController(
           const name = `mcp__${group.server}__${tool}`;
           if (state?.mcpTools.has(name) === true) continue;
           ensureState().mcpTools.set(name, own(scopedTools.restrict({ deny: [name] })));
-          if (modern) ensureGuard();
+          ensureGuard();
           maskedAny = true;
         }
       }
@@ -458,6 +466,23 @@ export function createCapabilityController(
     mutationQueues.set(sessionId, next.then(() => undefined, () => undefined));
     return next;
   };
+
+  // DSH destroys an Agent when its session closes (and again on re-open with
+  // the same id). Release every mask/disposer and drop the queue so a new
+  // Agent with the same id starts from a clean state instead of skipping seed
+  // because a stale map still claims its tools are masked.
+  ctx.on('agent/disposed', (payload) => {
+    const id = payload?.agent?.id;
+    if (typeof id !== 'string' || id === '') return;
+    const cleanup = enqueue(id, () => {
+      releaseState(id);
+      return Promise.resolve();
+    });
+    const tail = mutationQueues.get(id);
+    void cleanup.then(() => {
+      if (mutationQueues.get(id) === tail) mutationQueues.delete(id);
+    });
+  });
 
   const restoreImpl = async (sessionId: string, overrides: SessionOverrideState): Promise<void> => {
     const groups: readonly (readonly [CapabilityKind, Readonly<Record<string, boolean>>])[] = [
@@ -586,11 +611,14 @@ export function createCapabilityController(
       }
     }),
     set: (sessionId, kind, name, enabled) => enqueue(sessionId, async () => {
-      if (kind === 'skill') await setSkill(sessionId, name, enabled);
-      else if (kind === 'mcp-server') setServer(sessionId, name, enabled);
-      else setTool(sessionId, name, enabled, kind === 'system-tool');
+      const changed = kind === 'skill' ? await setSkill(sessionId, name, enabled)
+        : kind === 'mcp-server' ? setServer(sessionId, name, enabled)
+        : setTool(sessionId, name, enabled, kind === 'system-tool');
       assertLive();
-      const state = stateFor(sessionId);
+      // A no-op toggle must not create an empty session state entry.
+      if (!changed) return;
+      // Every setter that reports a change has already created the state.
+      const state = states.get(sessionId)!;
       if (kind === 'mcp-server') {
         const prefix = `mcp-tool:mcp__${name}__`;
         for (const marker of state.userToggled) {

@@ -1,16 +1,6 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => ({
-  ...(await import('./primitives-stub.js')).primitivesStub,
-  Tooltip: () => null,
-  Menu: () => null,
-  Switch: () => null,
-}));
-vi.mock('@deepseek-ai/dsh-client-store', () => ({
-  createSnapshotStore: (initial: unknown) => ({ getSnapshot: () => initial, subscribe: () => () => {}, set: vi.fn() }),
-}));
+import { describe, expect, it } from 'vitest';
 
 import { apply } from '../../src/client/index.js';
 import { CapabilityPage } from '../../src/client/capability-page.js';

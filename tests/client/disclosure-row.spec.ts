@@ -7,11 +7,6 @@
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-// Rendering a row pulls in the panel's icon table, and the real primitives
-// package cannot be imported outside the host's module graph (it wants CSS
-// modules and `clsx`). The shared stub carries every name the resolver touches.
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => (await import('./primitives-stub.js')).primitivesStub);
-
 import { chevronIcon, disclosureRow, leadingFor } from '../../src/client/disclosure-row.js';
 import { IconChevronDown, IconChevronUp } from '../../src/client/icons.js';
 

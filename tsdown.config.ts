@@ -31,23 +31,17 @@ export default defineConfig([
     format: 'cjs',
     platform: 'browser',
     dts: false,
-    // react and ui-primitives must stay external: the __ModuleLoader__
-    // factory's require resolves them to the host module graph's copies
-    // (a bundled react is a second instance and hooks break; a bundled
-    // primitives copy loses the host's theme and i18n context). Same for
-    // dsh-client-store (createSnapshotStore must share the host's store
-    // engine instance; it is one of the shell's platform modules).
+    // React must stay external: the __ModuleLoader__ factory resolves it to
+    // the host module graph's copy (a bundled React is a second instance and
+    // hooks break). Everything else the client needs is local or bundled.
     external: [
       'react',
       'react-dom',
       /^react\//,
       /^react-dom\//,
-      '@deepseek-ai/dsh-client-ui-primitives',
-      '@deepseek-ai/dsh-client-store',
     ],
-    // Base UI leaves development guards as `process.env.NODE_ENV` checks.
-    // DSH's browser module runtime does not provide Node's `process` global,
-    // so replace them at build time instead of shipping a process shim.
+    // Some bundled helpers still read NODE_ENV; DSH's browser module runtime
+    // does not provide Node's `process` global, so settle it at build time.
     define: {
       'process.env.NODE_ENV': JSON.stringify('production'),
     },

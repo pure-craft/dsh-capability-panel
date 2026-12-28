@@ -8,7 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSessionOverrideStore, MAX_SESSION_RECORDS } from '../../src/host/session-overrides.js';
 import { createToolkitSettingsAccess } from '../../src/host/settings-scope.js';
 import { HttpError } from '../../src/host/errors.js';
-import type { ToolkitSettings } from '../../src/host/types.js';
+import type { ToolkitConfigRefs } from '../../src/host/types.js';
+import { createTestConfig } from '../integration/host-config.js';
 
 interface Stored {
   presets: Record<string, string[]>;
@@ -19,29 +20,36 @@ interface Stored {
 function fixture(options: { noSettings?: boolean; getThrows?: boolean; stored?: Partial<Stored> } = {}) {
   const values: Stored = {
     presets: { alpha: ['bash'] },
-    presetSkills: {},
+    presetSkills: { alpha: [] },
     sessions: {},
     ...options.stored,
   };
+  const handle = createTestConfig({ ...values });
   const replace = vi.fn((section: Stored) => {
     Object.assign(values, section);
+    handle.replace({ ...handle.current(), ...section });
     return Promise.resolve();
   });
-  const services: Record<string, unknown> = {};
-  if (options.noSettings !== true) {
-    services['settings'] = {
-      writable: true,
-      register: () => ({
-        get: () => {
-          if (options.getThrows === true) throw new Error('stored section is corrupt');
-          return values as ToolkitSettings;
-        },
-        replace,
-      }),
+  const ctx: Record<string, unknown> = {
+    get: (name: string) => (name === 'configEditor' ? editor : undefined),
+  };
+  const editor = {
+    edit: async (_entry: unknown, change: (current: Record<string, unknown>) => Stored) => {
+      const next = change(handle.current());
+      await replace(next);
+      return next;
+    },
+  };
+  let refs: ToolkitConfigRefs | undefined = handle.refs;
+  if (options.getThrows === true) {
+    refs = {
+      ...handle.refs,
+      presets: { get: () => { throw new Error('stored section is corrupt'); } },
     };
   }
-  const ctx = { get: (name: string) => services[name] };
-  const access = createToolkitSettingsAccess(ctx as never);
+  if (options.noSettings === true) refs = undefined;
+  if (refs !== undefined) ctx['fiber'] = { entry: { id: 'capability-panel' } };
+  const access = createToolkitSettingsAccess(ctx as never, refs);
   return { store: createSessionOverrideStore(access), access, values, replace };
 }
 

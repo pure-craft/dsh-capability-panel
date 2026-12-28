@@ -1,38 +1,100 @@
-/**
- * The icon table a host primitives package would expose, for tests that render
- * panel components under Node.
- *
- * The real package cannot be imported here at all: it pulls in CSS modules and
- * packages (`clsx`) that only resolve inside the host's own module graph. Every
- * name the panel can touch is therefore listed below — the resolver probes the
- * modern (0.1.7+ stroke-weight) name first and falls back to the pixel-suffixed
- * one, so both generations are present, plus `IconSettingsOutlineRegular`, which
- * the modern-shell probe reads. A missing name is not a subtle gap: the module
- * mock throws on any export the mocked module does not define.
- */
-const NAMES = [
-  'IconCordisPluginOutlineRegular', 'IconCordisPluginOutline14',
-  'IconSkillOutlineRegular', 'IconSkillOutline16',
-  'IconSparkleRegular', 'IconSparkle16',
-  'IconChevronDownOutlineRegular', 'IconChevronDownOutline14',
-  'IconChevronUpOutlineRegular', 'IconChevronUpOutline14',
-  'IconFolderCloseRegular', 'IconFolderClose16',
-  'IconPanelLeftOutlineRegular', 'IconPanelLeftOutline16',
-  'IconPersonalizationOutlineRegular', 'IconPersonalizationOutline16',
-  'IconPlusOutlineRegular', 'IconPlusOutline16',
-  'IconRefreshOutlineRegular', 'IconRefreshOutline14',
-  'IconSearchOutlineRegular', 'IconSearchOutline16',
-  'IconSettingsOutlineMedium', 'IconSettingsOutlineRegular', 'IconSettingsOutline16',
-  'IconTriangleRightFillRegular', 'IconTriangleRightFill14',
-] as const;
+import * as React from 'react';
 
 /**
- * One fresh component per name. Icon identity is load-bearing in this panel —
- * the disclosure row checks that closed and open resolve to *different* glyphs,
- * and the resolver checks for its missing-icon sentinel — so a single shared
- * stub function would satisfy every name and let those checks pass for the
- * wrong reason.
+ * Node-safe stand-ins for the DSH exported UI primitives. The real client
+ * module registers itself on the browser module loader and pulls CSS modules,
+ * so Vitest aliases the `/client` subpath to these minimal semantic components.
+ * They keep the exported contracts (roles, labels, disabled/checked state,
+ * card/chip controls) that DOM tests assert, without duplicating host styling.
  */
-export const primitivesStub: Readonly<Record<string, () => null>> = Object.fromEntries(
-  NAMES.map((name) => [name, (): null => null]),
-);
+export function Switch(props: {
+  checked?: boolean;
+  onChange?: (checked: boolean) => void;
+  label?: string;
+  disabled?: boolean;
+  className?: string;
+}): React.ReactElement {
+  return React.createElement('button', {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': props.checked ?? false,
+    'aria-label': props.label,
+    disabled: props.disabled ?? false,
+    ...(props.className === undefined ? {} : { className: props.className }),
+    onClick: () => { if (props.disabled !== true) props.onChange?.(!(props.checked ?? false)); },
+  });
+}
+
+export function Input(props: React.InputHTMLAttributes<HTMLInputElement> & {
+  icon?: React.ReactNode;
+  className?: string;
+}): React.ReactElement {
+  const { icon, className, ...rest } = props;
+  return React.createElement('span', { className },
+    icon ?? null,
+    React.createElement('input', rest));
+}
+
+export function Pill(props: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  active?: boolean;
+  className?: string;
+}): React.ReactElement {
+  const { active, className, children, ...rest } = props;
+  return React.createElement('button', {
+    type: 'button',
+    className,
+    ...(active ? { 'data-active': 'true' } : {}),
+    ...rest,
+  }, children);
+}
+
+export function SegmentedTabs<T extends string>(props: {
+  items: readonly { value: T; label: React.ReactNode; id?: string; panelId?: string }[];
+  value: T;
+  label?: string;
+  onChange?: (value: T) => void;
+  size?: string;
+  className?: string;
+}): React.ReactElement {
+  return React.createElement('div', { role: 'tablist', 'aria-label': props.label, className: props.className },
+    props.items.map((item) => React.createElement('button', {
+      key: item.value,
+      type: 'button',
+      role: 'tab',
+      ...(item.id === undefined ? {} : { id: item.id }),
+      ...(item.panelId === undefined ? {} : { 'aria-controls': item.panelId }),
+      'aria-selected': item.value === props.value,
+      tabIndex: item.value === props.value ? 0 : -1,
+      onClick: () => { props.onChange?.(item.value); },
+    }, item.label)));
+}
+
+export function Menu(props: {
+  open: boolean;
+  anchor: React.ReactNode;
+  items?: readonly { id: string; label: React.ReactNode }[];
+  selectedId?: string;
+  onSelect?: (id: string) => void;
+  onClose?: () => void;
+  align?: string;
+  side?: string;
+  autoFocus?: boolean;
+  className?: string;
+}): React.ReactElement {
+  return React.createElement('span', { className: props.className },
+    props.anchor,
+    props.open
+      ? React.createElement('div', { role: 'menu' },
+        (props.items ?? []).map((item) => React.createElement('button', {
+          key: item.id,
+          type: 'button',
+          role: 'menuitem',
+          'aria-checked': item.id === props.selectedId,
+          onClick: () => { props.onSelect?.(item.id); },
+        }, item.label)))
+      : null);
+}
+
+export function Tooltip(props: { children?: React.ReactNode; label?: string; side?: string; delayMs?: number; disabled?: boolean }): React.ReactElement {
+  return React.createElement(React.Fragment, null, props.children);
+}

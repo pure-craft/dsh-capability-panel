@@ -13,6 +13,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { apply } from '../../src/index.js';
+import { installConfig } from './host-config.js';
 
 interface RouteSpec {
   kind: 'prefix';
@@ -92,7 +93,7 @@ function fakeHost() {
         Promise.resolve({ name, description: `desc of ${name}`, content: `body of ${name}` }),
     },
     tools: {
-      schemas: () => [{ name: 'bash', description: 'run a command' }],
+      getAll: () => [{ name: 'bash', description: 'run a command' }],
       guard(_guard: unknown) {
         guardRegistered = true;
         return () => {
@@ -305,7 +306,7 @@ describe('apply degrades instead of throwing', () => {
     // the service is the case this asserts.
     const { webServer: _webServer, ...ctxWithoutServer } = host.ctx;
     expect(() => {
-      apply(ctxWithoutServer as never);
+      apply(ctxWithoutServer as never, installConfig(ctxWithoutServer));
     }).not.toThrow();
     host.runEffects();
     expect(host.routes).toEqual([]);
@@ -315,10 +316,10 @@ describe('apply degrades instead of throwing', () => {
     const host = fakeHost();
     const ctxWithoutGuard = {
       ...host.ctx,
-      tools: { schemas: host.ctx.tools.schemas },
+      tools: { getAll: host.ctx.tools.getAll },
     };
     expect(() => {
-      apply(ctxWithoutGuard as never);
+      apply(ctxWithoutGuard as never, installConfig(ctxWithoutGuard));
     }).not.toThrow();
   });
 });

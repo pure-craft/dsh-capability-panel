@@ -1,124 +1,89 @@
 /**
- * Icon name resolution across host generations.
- *
- * dsh-client-ui-primitives renamed its entire icon set in 0.1.7: the pixel-size
- * suffixes (`IconChevronDownOutline14`) became stroke-weight variants
- * (`IconChevronDownOutlineRegular` / `…Medium`), which share one artwork and
- * differ only in `strokeWidth` (measured: Regular 1, Medium 1.3). The weight we
- * probe first is the one the host's own surface for that affordance uses — the
- * Regular weight everywhere except the settings gear, which the host's
- * settings-general renders `Medium`. A static named
- * import of a missing export would yield `undefined`, and React treats an
- * undefined element type as a fatal render error — the whole panel would fail
- * to mount. Resolving by property lookup keeps one build working on both
- * generations, and a host that renamed things again degrades to an icon-less
- * but fully functional panel instead of a crash.
+ * The panel's own SVG icon set. No runtime import of a Harness Client UI
+ * package is allowed for a third-party plugin, so every glyph the panel uses
+ * is a small local component that follows `currentColor` and size props.
  */
-import * as primitives from '@deepseek-ai/dsh-client-ui-primitives';
-import type { ComponentType } from 'react';
+import * as React from 'react';
 
-/** The props every host icon component accepts. */
 export interface IconProps {
   size?: number;
   className?: string;
 }
 
-export type IconComponent = ComponentType<IconProps>;
+export type IconComponent = React.ComponentType<IconProps>;
 
-/** Rendered when a host generation has neither name: the panel stays usable. */
-export const MissingIcon: IconComponent = () => null;
-
-/**
- * Pick the first export name the host's primitives package actually provides.
- * Exported separately from the module-level constants so tests can drive every
- * branch with a fake table.
- */
-export function pickIcon(table: Readonly<Record<string, unknown>>, modern: string, legacy: string): IconComponent {
-  const found = table[modern] ?? table[legacy];
-  return typeof found === 'function' ? (found as IconComponent) : MissingIcon;
+function makeIcon(name: string, shapes: readonly React.ReactNode[]): IconComponent {
+  const Icon = ({ size = 16, className }: IconProps): React.ReactElement =>
+    React.createElement(
+      'svg',
+      {
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        className,
+        'aria-hidden': true,
+        'data-icon': name,
+      },
+      ...shapes,
+    );
+  Icon.displayName = name;
+  return Icon;
 }
 
-const table = primitives as unknown as Readonly<Record<string, unknown>>;
+const line = (key: string, x1: number, y1: number, x2: number, y2: number): React.ReactNode =>
+  React.createElement('line', { key, x1, y1, x2, y2 });
+const path = (key: string, d: string): React.ReactNode => React.createElement('path', { key, d });
+const circle = (key: string, cx: number, cy: number, r: number): React.ReactNode =>
+  React.createElement('circle', { key, cx, cy, r });
+const rect = (key: string, x: number, y: number, width: number, height: number, rx = 1.5): React.ReactNode =>
+  React.createElement('rect', { key, x, y, width, height, rx });
 
-/**
- * Every icon the panel renders, with both generations' export names side by
- * side: `modern` is the 0.1.7+ stroke-weight name, `legacy` the pixel-suffixed
- * name it replaced. Kept as data (instead of being inlined into the constants
- * below) so tests can pin each half against the export list that really ships
- * it — the modern names against the installed package, the legacy names
- * against the last release that still had them.
- */
-export const ICON_NAME_PAIRS = {
-  // The row-leading marks, each one the glyph the host's own surface for that
-  // subject already uses — never a lookalike:
-  //  - a SKILL row: `dsh-client-ui-skill`'s SkillRow leads with IconSkill at 14px;
-  //  - a TOOL row: the host's `others` fallback, IconSparkle — the glyph
-  //    `dsh-client-ui-tool` gives a tool its own name table cannot classify
-  //    (which is every tool that is not one of the host's built-ins; see
-  //    row-icon.ts for why the panel does not guess tool types from names);
-  //  - an extension/server row: `dsh-client-ui-cordis` marks a loaded extension
-  //    with IconCordisPlugin;
-  //  - the panel's own trigger takes the host's sliders artwork — the family the
-  //    host's own option popovers use (ui-workspace draws its two-row sibling
-  //    for view options) — because the panel IS a set of per-session switches.
-  //    The host ships this artwork under its `Personalization` name and no host
-  //    surface renders it, so the trigger collides with nothing;
-  //  - a row action: PanelLeft is the glyph both host sidebars use for the side
-  //    panel (ui-sidebar-right draws it for expand/collapse), so "open this
-  //    skill's instruction file in the side panel" wears the host's own mark for
-  //    that destination; Plus is the host's plain "add" (add model, add
-  //    workspace, add task), which reads as "put /name into the composer".
-  //    Both replaced arrow glyphs (RightUp ↗, Send ↑) that sat next to each other
-  //    reading as two near-identical arrows.
-  IconSkill: { modern: 'IconSkillOutlineRegular', legacy: 'IconSkillOutline16' },
-  IconSparkle: { modern: 'IconSparkleRegular', legacy: 'IconSparkle16' },
-  IconCordisPlugin: { modern: 'IconCordisPluginOutlineRegular', legacy: 'IconCordisPluginOutline14' },
-  IconSliders: { modern: 'IconPersonalizationOutlineRegular', legacy: 'IconPersonalizationOutline16' },
-  IconPanelLeft: { modern: 'IconPanelLeftOutlineRegular', legacy: 'IconPanelLeftOutline16' },
-  IconPlus: { modern: 'IconPlusOutlineRegular', legacy: 'IconPlusOutline16' },
-  IconFolderClose: { modern: 'IconFolderCloseRegular', legacy: 'IconFolderClose16' },
-  IconSearch: { modern: 'IconSearchOutlineRegular', legacy: 'IconSearchOutline16' },
-  IconRefresh: { modern: 'IconRefreshOutlineRegular', legacy: 'IconRefreshOutline14' },
-  IconChevronDown: { modern: 'IconChevronDownOutlineRegular', legacy: 'IconChevronDownOutline14' },
-  IconChevronUp: { modern: 'IconChevronUpOutlineRegular', legacy: 'IconChevronUpOutline14' },
-  IconSettings: { modern: 'IconSettingsOutlineMedium', legacy: 'IconSettingsOutline16' },
-  IconTriangleRight: { modern: 'IconTriangleRightFillRegular', legacy: 'IconTriangleRightFill14' },
-} as const satisfies Record<string, { modern: string; legacy: string }>;
-
-/** Resolve one pair against the host's own export table. */
-function resolveIcon(pair: { modern: string; legacy: string }): IconComponent {
-  return pickIcon(table, pair.modern, pair.legacy);
-}
-
-export const IconSkill = resolveIcon(ICON_NAME_PAIRS.IconSkill);
-export const IconSparkle = resolveIcon(ICON_NAME_PAIRS.IconSparkle);
-export const IconCordisPlugin = resolveIcon(ICON_NAME_PAIRS.IconCordisPlugin);
-export const IconSliders = resolveIcon(ICON_NAME_PAIRS.IconSliders);
-export const IconPanelLeft = resolveIcon(ICON_NAME_PAIRS.IconPanelLeft);
-export const IconPlus = resolveIcon(ICON_NAME_PAIRS.IconPlus);
-export const IconFolderClose = resolveIcon(ICON_NAME_PAIRS.IconFolderClose);
-export const IconSearch = resolveIcon(ICON_NAME_PAIRS.IconSearch);
-export const IconRefresh = resolveIcon(ICON_NAME_PAIRS.IconRefresh);
-export const IconChevronDown = resolveIcon(ICON_NAME_PAIRS.IconChevronDown);
-export const IconChevronUp = resolveIcon(ICON_NAME_PAIRS.IconChevronUp);
-export const IconSettings = resolveIcon(ICON_NAME_PAIRS.IconSettings);
-export const IconTriangleRight = resolveIcon(ICON_NAME_PAIRS.IconTriangleRight);
-
-/**
- * Whether the host ships the 0.1.7 stroke-weight icon set. Exported as a
- * function so tests can drive both branches; the module constant resolves it
- * against the real package.
- *
- * One consumer: the footer settings entry. The settings shell that entry
- * opens — its trigger button and the `settings.open` keybinding fallback —
- * shipped in the SAME host generation as the renamed icon set
- * (verified: 0.1.6's settings bundle has neither), so this is the
- * closest client-visible signal that the entry can work. If a future host
- * renames icons again this reads false and the entry hides — the safe
- * direction.
- */
-export function hasModernShell(table: Readonly<Record<string, unknown>>): boolean {
-  return typeof table['IconSettingsOutlineRegular'] === 'function';
-}
-
-export const HOST_HAS_MODERN_SHELL = hasModernShell(table);
+export const IconChevronDown = makeIcon('IconChevronDown', [path('p', 'M4 6l4 4 4-4')]);
+export const IconChevronUp = makeIcon('IconChevronUp', [path('p', 'M4 10l4-4 4 4')]);
+export const IconCordisPlugin = makeIcon('IconCordisPlugin', [
+  path('p', 'M6 2.5h4v2a1.5 1.5 0 1 1 0 3v2h-2a1.5 1.5 0 1 0-3 0h-2v-4h2a1.5 1.5 0 1 0 0-3h1z'),
+]);
+export const IconFolderClose = makeIcon('IconFolderClose', [
+  path('p', 'M2 4.5A1.5 1.5 0 0 1 3.5 3h2.2l1.3 1.5h5.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7z'),
+]);
+export const IconPanelLeft = makeIcon('IconPanelLeft', [
+  rect('r', 2, 3, 12, 10, 2),
+  line('l', 6, 3, 6, 13),
+]);
+export const IconPlus = makeIcon('IconPlus', [line('h', 3, 8, 13, 8), line('v', 8, 3, 8, 13)]);
+export const IconRefresh = makeIcon('IconRefresh', [
+  path('p', 'M13 8a5 5 0 1 1-1.5-3.55'),
+  path('a', 'M13 3v3h-3'),
+]);
+export const IconSearch = makeIcon('IconSearch', [circle('c', 7, 7, 4), line('l', 10, 10, 13.5, 13.5)]);
+export const IconSettings = makeIcon('IconSettings', [
+  circle('c', 8, 8, 2),
+  path('p', 'M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2'),
+]);
+export const IconSkill = makeIcon('IconSkill', [
+  path('p', 'M8 2l1.8 4.2L14 8l-4.2 1.8L8 14l-1.8-4.2L2 8l4.2-1.8L8 2z'),
+]);
+export const IconSliders = makeIcon('IconSliders', [
+  line('l1', 2, 4, 14, 4),
+  line('l2', 2, 8, 14, 8),
+  line('l3', 2, 12, 14, 12),
+  circle('k1', 5, 4, 1.5),
+  circle('k2', 10.5, 8, 1.5),
+  circle('k3', 6.5, 12, 1.5),
+]);
+export const IconSparkle = makeIcon('IconSparkle', [
+  path('p', 'M8 2.5l1.1 3.9L13 8l-3.9 1.6L8 13.5l-1.1-3.9L3 8l3.9-1.6L8 2.5z'),
+]);
+export const IconTriangleRight = makeIcon('IconTriangleRight', [
+  path('p', 'M5.5 3.5L12 8l-6.5 4.5v-9z'),
+]);
+export const IconAgentPreset = makeIcon('IconAgentPreset', [
+  rect('r', 2, 2.5, 12, 11, 2.5),
+  circle('c', 8, 6.5, 1.5),
+  path('p', 'M5.2 11.5c.6-1.3 1.6-2 2.8-2s2.2.7 2.8 2'),
+]);

@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { apply } from '../../src/index.js';
+import { installConfig } from './host-config.js';
 
 type Handler = (req: unknown, res: unknown) => Promise<void> | void;
 
@@ -23,7 +24,7 @@ function bootHost(overrides: Record<string, unknown> = {}) {
   const rec: Recording = { restrictCalls: [], restrictDisposed: 0, registeredSkills: [], skillDisposed: 0 };
 
   const scopedTools = {
-    schemas: () => [
+    getAll: () => [
       { name: 'bash' },
       { name: 'run_code' },
       { name: 'mcp__doubao-search__web_search' },
@@ -71,7 +72,7 @@ function bootHost(overrides: Record<string, unknown> = {}) {
       get: (name: string) => Promise.resolve({ name, description: 'd', content: 'c' }),
     },
     tools: {
-      schemas: (scope?: unknown) => [
+      getAll: (scope?: unknown) => [
         { name: 'bash', description: 'run a shell command' },
         { name: 'run_code', description: 'code mode transport' },
         { name: 'mcp__doubao-search__web_search', description: 'search the web' },
@@ -96,7 +97,7 @@ function bootHost(overrides: Record<string, unknown> = {}) {
     Object.entries(merged).filter(([, value]) => value !== undefined),
   );
 
-  apply(ctx as never);
+  apply(ctx as never, installConfig(ctx));
   for (const factory of effects) factory();
 
   const route = routes[0];
@@ -284,7 +285,7 @@ describe('switching a skill', () => {
   it('marks a tool the preset denied as off, not as available', async () => {
     const { route } = bootHost({
       tools: {
-        schemas: (scope?: unknown) => [
+        getAll: (scope?: unknown) => [
           { name: 'bash', description: 'run a shell command' },
           { name: 'run_code', description: 'code mode transport' },
           // Present globally, withheld from this agent by the preset.
@@ -553,12 +554,12 @@ describe('idempotence and remaining service failures', () => {
 });
 
 describe('a preset-level tool, absent from the global registry', () => {
-  it('is guarded through state without a registry restriction', async () => {
+  it('is discovered through the scoped tool view and restricted on the agent registry', async () => {
     const { route, rec } = bootHost();
     const { status } = await post(route.handler, { kind: 'system-tool', name: 'preset_only', enabled: false });
 
     expect(status).toBe(200);
-    expect(rec.restrictCalls).toHaveLength(0);
+    expect(rec.restrictCalls).toEqual([{ deny: ['preset_only'] }]);
   });
 
   it('is idempotent, and re-enabling clears it', async () => {

@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import packageJson from '../../package.json' with { type: 'json' };
 import cordisPatch from '../../cordis.patch.yml?raw';
 import { apply } from '../../src/index.js';
+import { installConfig } from './host-config.js';
 import { parsePresetToolPayload } from '../../src/preset-wire.js';
 import { parseInspectorPayload } from '../../src/wire.js';
 
@@ -86,6 +87,7 @@ class FakeLiveSession {
  * remove a service or make one fail without duplicating this wiring.
  */
 export function hostWithCatalog(overrides: Record<string, unknown> = {}) {
+  const { config: configDocument, ...services } = overrides;
   const routes: { path: string; handler: (req: unknown, res: unknown) => Promise<void> | void }[] = [];
   const effects: (() => (() => void) | void)[] = [];
 
@@ -113,7 +115,7 @@ export function hostWithCatalog(overrides: Record<string, unknown> = {}) {
       get: (name: string) => Promise.resolve({ name, description: 'd', content: 'c' }),
     },
     tools: {
-      schemas: () => [
+      getAll: () => [
         { name: 'bash', description: 'run a shell command' },
         { name: 'read', description: 'read a file' },
         { name: 'mcp__doubao-search__web_search', description: 'search the web' },
@@ -129,7 +131,7 @@ export function hostWithCatalog(overrides: Record<string, unknown> = {}) {
 
   // `undefined` in an override removes the service, which is how the
   // "service absent" degradations are expressed.
-  const merged: Record<string, unknown> = { ...base, ...overrides };
+  const merged: Record<string, unknown> = { ...base, ...services };
   const ctx: Record<string, unknown> = Object.fromEntries(
     Object.entries(merged).filter(([, value]) => value !== undefined),
   );
@@ -137,7 +139,7 @@ export function hostWithCatalog(overrides: Record<string, unknown> = {}) {
   // Cordis channel; a deleted key is exactly "service absent".
   ctx['get'] = (name: string) => ctx[name];
 
-  apply(ctx as never);
+  apply(ctx as never, installConfig(ctx, configDocument as Record<string, unknown> | undefined));
   for (const factory of effects) factory();
 
   const route = routes[0];
@@ -194,14 +196,11 @@ describe('the route answers a payload the client half accepts', () => {
   it('serves preset defaults the client parser validates', async () => {
     const route = hostWithCatalog({
       agentPresets: {
-        list: () => Promise.resolve([{ id: 'cordis', name: 'Cordis', trust: 'system', description: 'primary' }]),
-        standingKeyFor: () => Promise.resolve({ preset: 'cordis' }),
+        list: () => Promise.resolve([{ id: 'cordis', name: 'Cordis', description: 'primary' }]),
+        acquireScope: () => Promise.resolve({ key: { preset: 'cordis' }, [Symbol.asyncDispose]: () => Promise.resolve() }),
         composedPreset: () => 'cordis',
       },
-      settings: {
-        writable: true,
-        register: () => ({ get: () => ({ presets: { cordis: ['read'] }, presetSkills: { cordis: ['lark-im'] } }), replace: () => Promise.resolve() }),
-      },
+      config: { presets: { cordis: ['read'] }, presetSkills: { cordis: ['lark-im'] } },
     });
     const { status, body } = await get(route.handler, '/api/capability-panel/presets');
     expect(status).toBe(200);
@@ -210,7 +209,7 @@ describe('the route answers a payload the client half accepts', () => {
     expect(parsed).not.toBeNull();
     const preset = parsed?.presets[0];
     expect(preset?.id).toBe('cordis');
-    expect(preset?.trust).toBe('system');
+    expect(preset).not.toHaveProperty('trust');
     // Stored defaults must show up as off in the served rows.
     expect(preset?.systemTools.find((tool) => tool.name === 'read')?.enabled).toBe(false);
     expect(preset?.skills.find((skill) => skill.name === 'lark-im')?.enabled).toBe(false);
@@ -220,7 +219,7 @@ describe('the route answers a payload the client half accepts', () => {
   // dsh 0.1.7's roster dropped trust/path and replaced standingKeyFor with a
   // lease-returning acquireScope. One build serves both shapes: the same
   // route-through-parser round trip on the new service, no legacy fields.
-  it('serves a 0.1.7-shaped preset roster the parser still accepts', async () => {
+  it('serves a 0.4-shaped preset roster the parser still accepts', async () => {
     const leases: { disposed: boolean }[] = [];
     const route = hostWithCatalog({
       agentPresets: {
@@ -238,10 +237,7 @@ describe('the route answers a payload the client half accepts', () => {
         },
         composedPreset: () => 'cordis',
       },
-      settings: {
-        writable: true,
-        register: () => ({ get: () => ({ presets: { cordis: ['read'] }, presetSkills: {} }), replace: () => Promise.resolve() }),
-      },
+      config: { presets: { cordis: ['read'] }, presetSkills: {} },
     });
     const { status, body } = await get(route.handler, '/api/capability-panel/presets');
     expect(status).toBe(200);
@@ -272,17 +268,8 @@ describe('the route answers a payload the client half accepts', () => {
     const { status, body } = await get(route.handler, '/api/capability-panel/stats');
     expect(status).toBe(200);
     const payload = JSON.parse(body) as { logFile?: unknown; blocked?: unknown; records?: unknown };
-    expect(typeof payload.logFile).toBe('string');
+    expect(payload).not.toHaveProperty('logFile');
     expect(payload.blocked).toBeTypeOf('object');
     expect(Array.isArray(payload.records)).toBe(true);
-  });
-});
-
-describe('the route refuses a non-loopback caller', () => {
-  it('answers 403 for a remote address', async () => {
-    const route = hostWithCatalog();
-    const { status, body } = await get(route.handler, '/api/capability-panel', '203.0.113.7');
-    expect(status).toBe(403);
-    expect(body).toBe('forbidden');
   });
 });

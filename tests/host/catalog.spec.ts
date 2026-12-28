@@ -91,7 +91,7 @@ describe('MCP source detection', () => {
     const hostSchemas = hostNames.map((name) => ({ name, description: '' }));
     const agentSchemas = [...hostSchemas, ...presetNames.map((name) => ({ name, description: '' }))];
     return {
-      schemas(scope?: unknown) {
+      getAll(scope?: unknown) {
         return scope === undefined ? hostSchemas : agentSchemas;
       },
     };
@@ -100,7 +100,7 @@ describe('MCP source detection', () => {
   it('marks all-host MCP servers with source "host"', () => {
     const degraded: string[] = [];
     const tools = makeToolsService(hostMcpNames, []);
-    const services = { get: () => tools };
+    const services = { get: (name: string) => (name === 'tools' ? tools : undefined) };
     const result = readMcp(services as never, degraded, new Set(), new Set());
     expect(result).toHaveLength(1);
     expect(result[0]?.source).toBe('host');
@@ -109,7 +109,7 @@ describe('MCP source detection', () => {
   it('marks preset-only MCP servers with the preset name', () => {
     const degraded: string[] = [];
     const tools = makeToolsService(hostMcpNames, presetMcpNames);
-    const services = { get: () => tools };
+    const services = { get: (name: string) => (name === 'tools' ? tools : undefined) };
     const agent = {} as never;
     const result = readMcp(services as never, degraded, new Set(), new Set(), agent, 'my-preset');
     const presetServer = result.find((s) => s.server === 'preset');
@@ -119,7 +119,7 @@ describe('MCP source detection', () => {
   it('falls back to "preset" when preset name is unknown', () => {
     const degraded: string[] = [];
     const tools = makeToolsService(hostMcpNames, presetMcpNames);
-    const services = { get: () => tools };
+    const services = { get: (name: string) => (name === 'tools' ? tools : undefined) };
     const agent = {} as never;
     const result = readMcp(services as never, degraded, new Set(), new Set(), agent, undefined);
     const presetServer = result.find((s) => s.server === 'preset');
@@ -136,7 +136,7 @@ describe('MCP source detection', () => {
   it('labels a host server with the DSH home path', () => {
     const degraded: string[] = [];
     const tools = makeToolsService(hostMcpNames, []);
-    const services = { get: () => tools };
+    const services = { get: (name: string) => (name === 'tools' ? tools : undefined) };
     const result = readMcp(services as never, degraded, new Set(), new Set());
     expect(result[0]?.path).toBe(displayPath(process.env['DSH_HOME']!));
   });
@@ -144,7 +144,7 @@ describe('MCP source detection', () => {
   it('labels a preset server with the preset path when known', () => {
     const degraded: string[] = [];
     const tools = makeToolsService(hostMcpNames, presetMcpNames);
-    const services = { get: () => tools };
+    const services = { get: (name: string) => (name === 'tools' ? tools : undefined) };
     const agent = {} as never;
     const withPath = readMcp(services as never, degraded, new Set(), new Set(), agent, 'my-preset', '/presets/mine');
     expect(withPath.find((s) => s.server === 'preset')?.path).toBe('/presets/mine');
@@ -163,11 +163,11 @@ describe('MCP session reachability', () => {
     const tools = {
       // Global registry keeps both; the session view lost one to another
       // plugin's session-scoped restrict (e.g. a lazy-load manager).
-      schemas(scope?: unknown) {
+      getAll(scope?: unknown) {
         return scope === undefined ? all : all.filter((entry) => entry.name !== 'mcp__chrome__screenshot');
       },
     };
-    const services = { get: () => tools };
+    const services = { get: (name: string) => (name === 'tools' ? tools : undefined) };
     const result = readMcp(services as never, degraded, new Set(), new Set(), {});
     const server = result.find((row) => row.server === 'chrome');
     expect(server?.tools.find((t) => t.name === 'mcp__chrome__navigate')?.enabled).toBe(true);
@@ -176,8 +176,8 @@ describe('MCP session reachability', () => {
 
   it('keeps every registered tool on when no agent view is given', () => {
     const degraded: string[] = [];
-    const tools = { schemas: () => [{ name: 'mcp__chrome__navigate', description: '' }] };
-    const services = { get: () => tools };
+    const tools = { getAll: () => [{ name: 'mcp__chrome__navigate', description: '' }] };
+    const services = { get: (name: string) => (name === 'tools' ? tools : undefined) };
     const result = readMcp(services as never, degraded, new Set(), new Set());
     expect(result.find((row) => row.server === 'chrome')?.tools[0]?.enabled).toBe(true);
   });
@@ -199,17 +199,19 @@ describe('displayPath home abbreviation boundary', () => {
 });
 
 describe('readMcp offline declared servers', () => {
-  const mcpClientEntry = (serverName: string) => ({
-    options: { name: '@deepseek-ai/dsh-mcp-client', config: { serverName } },
-  });
+  const managed = (name: string, configured = true, state = 'failed') => ({ name, configured, status: { state } });
 
   it('keeps a declared-but-unregistered server as an unavailable row', () => {
     const degraded: string[] = [];
     const tools = {
-      schemas: () => [{ name: 'mcp__yunxiao__tool_a', description: '' }],
+      getAll: () => [{ name: 'mcp__yunxiao__tool_a', description: '' }],
     };
     const services = {
-      get: (name: string) => (name === 'loader' ? { entries: () => [mcpClientEntry('mock-late'), mcpClientEntry('yunxiao') as never] } : tools),
+      get: (name: string) => {
+        if (name === 'tools') return tools;
+        if (name === 'mcpManager') return { list: () => [managed('mock-late'), managed('yunxiao', true, 'ready')], restart: () => Promise.resolve() };
+        return undefined;
+      },
     };
     const result = readMcp(
       services as never,
@@ -238,8 +240,10 @@ describe('readMcp offline declared servers', () => {
 
   it('falls back to per-tool stored names when no server roster was recorded', () => {
     const degraded: string[] = [];
-    const tools = { schemas: () => [] };
-    const services = { get: (name: string) => (name === 'loader' ? { entries: () => [mcpClientEntry('ghost')] } : tools) };
+    const tools = { getAll: () => [] };
+    const services = {
+      get: (name: string) => (name === 'tools' ? tools : name === 'mcpManager' ? { list: () => [managed('ghost')], restart: () => Promise.resolve() } : undefined),
+    };
     const result = readMcp(services as never, degraded, new Set(), new Set(['mcp__ghost__b', 'mcp__ghost__a']));
     const offline = result.find((s) => s.server === 'ghost');
     expect(offline?.tools.map((t) => t.label)).toEqual(['a', 'b']);
@@ -247,8 +251,10 @@ describe('readMcp offline declared servers', () => {
 
   it('omits the path when no home is known, and keeps it when DSH_HOME is set', () => {
     const degraded: string[] = [];
-    const tools = { schemas: () => [] };
-    const services = { get: (name: string) => (name === 'loader' ? { entries: () => [mcpClientEntry('bare')] } : tools) };
+    const tools = { getAll: () => [] };
+    const services = {
+      get: (name: string) => (name === 'tools' ? tools : name === 'mcpManager' ? { list: () => [managed('bare')], restart: () => Promise.resolve() } : undefined),
+    };
     const realDsh = process.env['DSH_HOME'];
     const realHome = process.env['HOME'];
     try {
@@ -269,25 +275,24 @@ describe('readMcp offline declared servers', () => {
 
   it('renders an empty roster row when nothing is stored for the server', () => {
     const degraded: string[] = [];
-    const tools = { schemas: () => [] };
-    const services = { get: (name: string) => (name === 'loader' ? { entries: () => [mcpClientEntry('bare')] } : tools) };
+    const tools = { getAll: () => [] };
+    const services = {
+      get: (name: string) => (name === 'tools' ? tools : name === 'mcpManager' ? { list: () => [managed('bare')], restart: () => Promise.resolve() } : undefined),
+    };
     const result = readMcp(services as never, degraded, new Set(), new Set());
     expect(result.find((s) => s.server === 'bare')).toMatchObject({ unavailable: true, tools: [] });
   });
 
-  it('reads no configured servers when the loader walk throws', () => {
+  it('degrades instead of throwing when the manager read fails', () => {
     const degraded: string[] = [];
-    const tools = { schemas: () => [] };
+    const tools = { getAll: () => [] };
     const services = {
-      get: (name: string) => (name === 'loader'
-        ? {
-            *entries(): Generator<never> {
-              throw new Error('mid-reload');
-            },
-          } as never
-        : tools),
+      get: (name: string) => (name === 'tools'
+        ? tools
+        : name === 'mcpManager' ? { list: () => { throw new Error('mid-reload'); }, restart: () => Promise.resolve() } : undefined),
     };
     expect(readMcp(services as never, degraded, new Set(), new Set())).toEqual([]);
+    expect(degraded.some((note) => note.includes('tool read failed'))).toBe(true);
   });
 });
 
@@ -320,7 +325,7 @@ describe('buildPayload MCP source with preset', () => {
       list: () => [],
     };
     const tools = {
-      schemas: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__local__read' }],
+      getAll: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__local__read' }],
     };
     const agentPresets = {
       composedPreset: () => 'my-preset',
@@ -336,7 +341,9 @@ describe('buildPayload MCP source with preset', () => {
       },
     };
     const payload = await buildPayload(services as never, 's1', EMPTY_STATE);
-    expect(payload.mcp.find((server) => server.server === 'local')).toMatchObject({ source: 'My Preset', path: '/tmp' });
+    const local = payload.mcp.find((server) => server.server === 'local');
+    expect(local).toMatchObject({ source: 'My Preset' });
+    expect(local).not.toHaveProperty('path');
   });
 
   it('falls back to preset id when preset name is unavailable', async () => {
@@ -346,7 +353,7 @@ describe('buildPayload MCP source with preset', () => {
       list: () => [],
     };
     const tools = {
-      schemas: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__local__read' }],
+      getAll: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__local__read' }],
     };
     const agentPresets = {
       composedPreset: () => 'my-preset',
@@ -374,7 +381,7 @@ describe('buildPayload MCP source with preset', () => {
       list: () => [],
     };
     const tools = {
-      schemas: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__local__read' }],
+      getAll: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__local__read' }],
     };
     const agentPresets = {
       composedPreset: () => 'my-preset',
@@ -410,7 +417,7 @@ describe('buildPayload MCP source with preset', () => {
     const tools = {
       // Global schemas() knows nothing of `mine`; the agent-scoped view does —
       // a preset-scoped server, exactly what carries the preset's path.
-      schemas: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__mine__tool' }],
+      getAll: (scope?: unknown) => scope === undefined ? [] : [{ name: 'mcp__mine__tool' }],
     };
     const agentPresets = {
       composedPreset: () => 'mine',
@@ -443,7 +450,7 @@ describe('buildPayload MCP source with preset', () => {
       ],
     };
     const tools = {
-      schemas() { return []; },
+      getAll() { return []; },
     };
     const services = {
       get(name: string) {
@@ -470,7 +477,7 @@ describe('buildPayload MCP source with preset', () => {
       ],
     };
     const tools = {
-      schemas() { return []; },
+      getAll() { return []; },
     };
     const services = {
       get(name: string) {
@@ -505,7 +512,7 @@ describe('buildPayload MCP source with preset', () => {
       ],
     };
     const tools = {
-      schemas() { return []; },
+      getAll() { return []; },
     };
     const services = {
       get(name: string) {
@@ -558,7 +565,7 @@ describe('buildPayload MCP source with preset', () => {
         ],
       };
       const tools = {
-        schemas() { return []; },
+        getAll() { return []; },
       };
       const services = {
         get(name: string) {
@@ -577,7 +584,7 @@ describe('buildPayload MCP source with preset', () => {
     }
   });
 
-  it('groups custom skills discovered under a preset directory as that preset', async () => {
+  it('groups custom skills by their discovery directory when presets carry no path', async () => {
     const agent = { ctx: {} };
     const agents = { get: () => agent };
     const skills = {
@@ -594,7 +601,7 @@ describe('buildPayload MCP source with preset', () => {
       ],
     };
     const tools = {
-      schemas() { return []; },
+      getAll() { return []; },
     };
     const agentPresets = {
       composedPreset: () => 'cordis',
@@ -615,9 +622,10 @@ describe('buildPayload MCP source with preset', () => {
       },
     };
     const payload = await buildPayload(services as never, 's1', EMPTY_STATE);
-    // Under the preset's directory (nested or direct child) → the preset group.
-    expect(payload.skills.find((s) => s.name === 'preset-skill')?.group).toBe('preset:Cordis');
-    expect(payload.skills.find((s) => s.name === 'preset-root')?.group).toBe('preset:Cordis');
+    // DSH 0.4 roster rows carry no preset directory, so filesystem skills
+    // group by their raw discovery root.
+    expect(payload.skills.find((s) => s.name === 'preset-skill')?.group).toBe('path:/presets/cordis/skills');
+    expect(payload.skills.find((s) => s.name === 'preset-root')?.group).toBe('path:/presets/cordis');
     // A custom dir outside every preset groups by its raw discovery root.
     expect(payload.skills.find((s) => s.name === 'plain-custom')?.group).toBe('path:/elsewhere/skills');
     // Only custom filesystem discoveries join a preset group; real user-dsh
@@ -646,7 +654,7 @@ describe('buildPayload MCP source with preset', () => {
       ],
     };
     const tools = {
-      schemas() { return []; },
+      getAll() { return []; },
     };
     const services = {
       get(name: string) {
@@ -683,7 +691,7 @@ describe('buildPayload MCP source with preset', () => {
       ],
     };
     const tools = {
-      schemas() { return []; },
+      getAll() { return []; },
     };
     const agentPresets = {
       composedPreset: () => 'cordis',
@@ -713,6 +721,6 @@ describe('buildPayload MCP source with preset', () => {
     expect(noPath).not.toHaveProperty('fileAddress');
     const presetSkill = payload.skills.find((s) => s.name === 'preset-skill');
     expect(presetSkill?.source).toBe('custom');
-    expect(presetSkill?.group).toBe('preset:Cordis');
+    expect(presetSkill?.group).toBe('path:/presets/cordis/skills');
   });
 });

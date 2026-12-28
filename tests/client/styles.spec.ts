@@ -22,7 +22,7 @@ describe('panel theme contract', () => {
 
   it('includes focus and reduced-motion selectors as a static stylesheet smoke check', () => {
     expect(PANEL_CSS).toContain('.ci-trigger:focus-visible');
-    expect(PANEL_CSS).toContain('.ci-filter:focus-visible');
+    expect(PANEL_CSS).toContain('.ci-cli-input:focus-within');
     expect(PANEL_CSS).toContain('[aria-expanded="true"]');
     expect(PANEL_CSS).toContain('prefers-reduced-motion: reduce');
   });
@@ -31,10 +31,20 @@ describe('panel theme contract', () => {
 describe('standalone settings layout', () => {
   it('expands the page independently of the embedded section and adapts to local width', () => {
     expect(INSIGHTS_CSS).toContain('.ci-capability-page>*{width:100%;max-width:1440px');
+    expect(INSIGHTS_CSS).toContain('.ci-capability-tabs{display:flex;min-width:0;box-sizing:border-box}');
     expect(PANEL_CSS).toContain('.ci-cap-cards,.ci-cli-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);align-items:start');
     expect(PANEL_CSS).toContain('@container ci-preset (width>=560px){.ci-cap-cards{grid-template-columns:repeat(2,minmax(0,1fr))}');
     expect(PANEL_CSS).toContain('@container ci-preset (width>=900px){.ci-cap-cards{grid-template-columns:repeat(3,minmax(0,1fr))}');
     expect(PANEL_CSS).toContain('.ci-cap-cards>.ci-source-divider{grid-column:1/-1}');
+  });
+
+  it('keeps insights toolbar, per-area notes, matrix legend and compact idle ranking rows', () => {
+    expect(INSIGHTS_CSS).toContain('.ci-insights-control-group{');
+    expect(INSIGHTS_CSS).toContain('.ci-insights-note{');
+    expect(INSIGHTS_CSS).toContain('.ci-kpi-hint{');
+    expect(INSIGHTS_CSS).toContain('.ci-heat-legend{');
+    expect(INSIGHTS_CSS).toContain('.ci-insights-row.ci-row-idle{');
+    expect(INSIGHTS_CSS).toContain('.ci-insights-button-primary{');
   });
 
   it('sizes CLI cards on the results pane and lets the category filter wrap', () => {
@@ -45,6 +55,12 @@ describe('standalone settings layout', () => {
     expect(PANEL_CSS).toContain('.ci-preset-toolbar>.ci-search{flex:0 1 320px');
     expect(PANEL_CSS).toContain('.ci-preset-toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-start');
     expect(PANEL_CSS).toContain('@container ci-preset (width<680px){.ci-preset-toolbar>.ci-search{flex:1 1 100%}}');
-    expect(PANEL_CSS).toContain('.ci-category-filter button[aria-pressed=true]');
+    expect(PANEL_CSS).toContain('.ci-category-pill{');
+    expect(PANEL_CSS).toContain('.ci-cli-provided{');
+    expect(PANEL_CSS).toContain('.ci-cli-provided-head{');
+    expect(PANEL_CSS).toContain('.ci-cli-provider-tag{');
+    expect(PANEL_CSS).toContain('.ci-cli-duplicate-tag{');
+    expect(PANEL_CSS).toContain('.ci-cli-provider-meta{');
+    expect(PANEL_CSS).toContain('.ci-cli-program{');
   });
 });

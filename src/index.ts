@@ -1,7 +1,7 @@
 import { createInsightsController } from './host/insights.js';
+import { createCliRegistrySource } from './host/cli-registry.js';
 import { createCapabilityController } from './host/capabilities.js';
 import { registerCliPrompt } from './host/cli.js';
-import { scheduleLegacyRecovery } from './host/legacy-import.js';
 import { registerPresetEnforcement } from './host/preset-enforcement.js';
 import { createPresetToolController } from './host/preset-tools.js';
 import { createRouteHandler, ROUTE } from './host/route.js';
@@ -9,48 +9,57 @@ import { createSessionOverrideStore } from './host/session-overrides.js';
 import { createToolkitSettingsAccess } from './host/settings-scope.js';
 import { createStatsStore } from './host/stats-store.js';
 import { ToolkitSettingsSchema } from './host/settings-schema.js';
-import type { HostServices } from './host/types.js';
+import type { HostServices, ToolkitConfigRefs } from './host/types.js';
 
 /**
- * This plugin's persisted state, declared where dsh 0.1.7 looks for it.
+ * This plugin's Config. Every field is volatile so the Host's Config
+ * references update live after `configEditor.edit()`. The plugin owns its own
+ * settings page, so apply() disables DSH's auto-generated form for this entry.
  *
- * The settings rewrite re-keyed every configurable namespace to a profile entry
- * id and moved the values onto the entry's OWN Config, so a plugin that declares
- * no Config is simply absent from the settings surface — `describe()` emits no
- * descriptor and any write fails with `No configurable plugin entry`. Exporting
- * this is what makes the entry configurable at all; the volatile markers inside
- * (see `settings-schema.ts`) are what make writes apply live.
- *
- * It MUST be a named export of the module, not a property of `apply`: the loader
- * resolves a module-shaped plugin down to its `apply` function and then reads
- * `Config` off the enclosing module namespace. Attaching it to the function would
- * be silently ignored.
+ * It MUST be a named export of the module, not a property of `apply`: the
+ * loader resolves a module-shaped plugin down to its `apply` function and then
+ * reads `Config` off the enclosing module namespace.
  */
 export const Config = ToolkitSettingsSchema;
 
+/** Turn off DSH's generic settings form; this plugin renders its own UI. */
+function hideAutoSettingsForm(ctx: HostServices): void {
+  ctx.inject?.(['settings'], (scope) => {
+    const child = scope ?? ctx;
+    const settings = child.get?.('settings', false) ?? child.settings;
+    if (settings === undefined || typeof settings.configure !== 'function') return;
+    const disposer = settings.configure({ auto: false }, ctx.fiber);
+    if (typeof child.effect === 'function') {
+      child.effect(() => disposer, 'capability-panel: settings form');
+    }
+  });
+}
+
 /** Host composition root: construct stores/controllers and register the route. */
-export function apply(ctx: HostServices): void {
+export function apply(ctx: HostServices, config?: ToolkitConfigRefs): void {
+  hideAutoSettingsForm(ctx);
   const webServer = ctx.webServer;
   if (webServer === undefined) return;
 
-  const stats = createStatsStore();
-  const blockedCounts = stats.read().blocked;
+  const stats = createStatsStore(ctx);
+  const blockedCounts = stats.blocked;
   const appendStats = (record: Parameters<typeof stats.append>[0]): void => {
     stats.append(record);
   };
-  const capabilities = createCapabilityController(ctx, appendStats, blockedCounts);
-  // One settings namespace and write queue for all read-modify-replace writers.
-  const settingsAccess = createToolkitSettingsAccess(ctx);
+  const capabilities = createCapabilityController(ctx, appendStats);
+  // One settings section and write queue for all read-modify-write writers.
+  const settingsAccess = createToolkitSettingsAccess(ctx, config);
   registerCliPrompt(ctx, settingsAccess);
-  // TEMPORARY(dsh-0.1.7-migration): one-time recovery of sections stranded by
-  // the 0.1.7 settings rewrite; remove together with host/legacy-import.ts.
-  scheduleLegacyRecovery(ctx, settingsAccess);
   const presetTools = createPresetToolController(ctx, settingsAccess);
   const sessionOverrides = createSessionOverrideStore(settingsAccess);
   registerPresetEnforcement(ctx, capabilities, presetTools, sessionOverrides);
-  const insights = createInsightsController(ctx);
+  const cliRegistry = createCliRegistrySource(ctx, settingsAccess);
+  const insights = createInsightsController(ctx, Date.now, presetTools, cliRegistry);
   ctx.inject?.(['sessionProjections'], () => { insights.connect(); });
-  ctx.effect(() => () => { void insights.dispose().catch(() => {}); }, 'capability-panel: insights');
+  ctx.effect(() => () => {
+    void insights.dispose().catch(() => {});
+    void stats.close().catch(() => {});
+  }, 'capability-panel: lifecycle');
   const handler = createRouteHandler(ctx, capabilities, stats, blockedCounts, presetTools, sessionOverrides, insights, settingsAccess);
 
   ctx.effect(

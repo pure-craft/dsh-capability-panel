@@ -1,8 +1,8 @@
 import * as React from 'react';
-import { Input } from '@base-ui/react/input';
+import { Input } from '@deepseek-ai/dsh-client-ui-primitives/client';
 import { CLI_MAX_ENTRIES, CLI_MAX_NAME, CLI_MAX_USAGE } from '../cli-contract.js';
-import type { CliDocument, CliEntry } from '../cli-contract.js';
-import { CliConflictError, cliEntryUnchanged, filterCliEntries, newCliEntryId, requestCliDocument, setCliPreset } from './cli-model.js';
+import type { CliConnector, CliDocument, CliEntry } from '../cli-contract.js';
+import { CliConflictError, cliConnectorIsOfficial, cliConnectorName, cliEntryUnchanged, filterCliConnectors, filterCliEntries, newCliEntryId, requestCliConnectors, requestCliDocument, setCliPreset } from './cli-model.js';
 import type { Translate } from './locale.js';
 import { TOK } from './styles.js';
 import { capabilitySwitch } from './switch.js';
@@ -14,14 +14,17 @@ interface CliSectionProps {
   readonly presetId: string | undefined;
   readonly presetName: string | undefined;
   readonly writable: boolean;
+  readonly locale: string;
 }
 
 type CliDraft =
   | { kind: 'edit'; baseline?: CliEntry; name: string; usage: string }
   | { kind: 'delete'; baseline: CliEntry };
 
-export function CliSection({ t, active, query, presetId, presetName, writable }: CliSectionProps): React.ReactElement | null {
+export function CliSection({ t, active, query, presetId, presetName, writable, locale }: CliSectionProps): React.ReactElement | null {
   const [document, setDocument] = React.useState<CliDocument | null>(null);
+  const [connectors, setConnectors] = React.useState<readonly CliConnector[] | null>(null);
+  const [connectorsError, setConnectorsError] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<CliDraft | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -57,11 +60,21 @@ export function CliSection({ t, active, query, presetId, presetName, writable }:
       setBusy(false);
     }
   }, []);
+  const loadConnectors = React.useCallback(async () => {
+    setConnectorsError(null);
+    try {
+      setConnectors(await requestCliConnectors());
+    } catch (cause) {
+      setConnectors([]);
+      setConnectorsError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, []);
   React.useEffect(() => {
     if (!active || started.current) return;
     started.current = true;
     void perform();
-  }, [active, perform]);
+    void loadConnectors();
+  }, [active, perform, loadConnectors]);
   React.useEffect(() => {
     if (active && editing) nameInput.current?.focus();
   }, [active, editing]);
@@ -76,6 +89,9 @@ export function CliSection({ t, active, query, presetId, presetName, writable }:
 
   const entries = document?.entries ?? [];
   const matches = filterCliEntries(entries, query);
+  const connectorMatches = connectors === null ? [] : filterCliConnectors(connectors, query, t, locale);
+  const localNames = new Set(entries.map(({ name }) => name.trim().toLowerCase()));
+  const noMatches = matches.length === 0 && connectorMatches.length === 0;
   const locked = !writable || busy || conflict || document === null;
   const changed = draft?.baseline !== undefined && !cliEntryUnchanged(entries, draft.baseline);
   const full = entries.length >= CLI_MAX_ENTRIES;
@@ -107,7 +123,7 @@ export function CliSection({ t, active, query, presetId, presetName, writable }:
 
   const editor = draft?.kind === 'edit' ? React.createElement('form', { className: 'ci-cli-form', onSubmit: submit, 'aria-label': t(draft.baseline === undefined ? 'cli.add' : 'cli.edit') },
       React.createElement('label', null, t('cli.name'), React.createElement(Input, {
-        ref: nameInput, className: 'ci-cli-field', name: 'cli-name', value: draft.name, required: true, maxLength: CLI_MAX_NAME, disabled: busy,
+        ref: nameInput, className: 'ci-cli-input', name: 'cli-name', value: draft.name, required: true, maxLength: CLI_MAX_NAME, disabled: busy,
         spellCheck: false, autoCapitalize: 'none', autoComplete: 'off',
         onChange: (event: React.ChangeEvent<HTMLInputElement>) => { change({ name: event.target.value }); },
       })),
@@ -135,11 +151,31 @@ export function CliSection({ t, active, query, presetId, presetName, writable }:
         button(t('cli.cancel'), () => { setDraft(null); }, busy),
       ),
     ) : null;
+  const provided = connectors === null || connectorMatches.length === 0
+    ? null
+    : React.createElement('section', { className: 'ci-cli-provided ci-cli-results', 'aria-label': t('cli.providedTitle') },
+        React.createElement('div', { className: 'ci-cli-provided-head' },
+          React.createElement('h4', { className: 'ci-cli-provided-title' }, t('cli.providedTitle')),
+          React.createElement('span', { className: 'ci-cli-provided-count' }, String(connectorMatches.length))),
+        React.createElement('p', { className: 'ci-settings-description' }, t('cli.providedIntro')),
+        React.createElement('ul', { className: 'ci-cli-list' }, ...connectorMatches.map((connector) => React.createElement('li', { key: connector.packageName, className: 'ci-cli-entry ci-cli-provider-entry' },
+          React.createElement('div', { className: 'ci-cli-line' },
+            React.createElement('strong', { className: 'ci-cli-name' }, cliConnectorName(connector, t, locale)),
+            React.createElement('span', { className: 'ci-cli-provider-tag' }, cliConnectorIsOfficial(connector.packageName) ? t('cli.providedTag') : t('cli.providedGenericTag')),
+            connector.program !== undefined && localNames.has(connector.program.toLowerCase())
+              ? React.createElement('span', { className: 'ci-cli-provider-tag ci-cli-duplicate-tag' }, t('cli.providedDuplicate'))
+              : null),
+          React.createElement('div', { className: 'ci-cli-provider-meta' },
+            connector.program === undefined ? null : React.createElement('code', { className: 'ci-cli-program' }, connector.program),
+            React.createElement('span', { className: 'ci-cli-package' }, connector.packageName))))));
+  const count = query.trim() === '' || document === null || connectors === null
+    ? null
+    : React.createElement('p', { 'aria-live': 'polite', className: 'ci-settings-description' },
+        t('filter.count', { shown: matches.length + connectorMatches.length, total: entries.length + connectors.length }));
   const results = document === null ? null : React.createElement('div', { className: 'ci-cli-results' },
-      query.trim() === '' ? null : React.createElement('p', { 'aria-live': 'polite', className: 'ci-settings-description' }, t('filter.count', { shown: matches.length, total: entries.length })),
-      matches.length === 0
+      matches.length === 0 && (query.trim() === '' || noMatches)
         ? React.createElement('p', null, entries.length === 0 ? t('cli.empty') : t('empty.match'))
-        : React.createElement('ul', { className: 'ci-cli-list' }, ...matches.map((entry) => React.createElement('li', { key: entry.id, className: 'ci-cli-entry' },
+        : matches.length === 0 ? null : React.createElement('ul', { className: 'ci-cli-list' }, ...matches.map((entry) => React.createElement('li', { key: entry.id, className: 'ci-cli-entry' },
           React.createElement('div', { className: 'ci-cli-line' },
             React.createElement('strong', { className: 'ci-cli-name' }, entry.name),
             presetId === undefined ? null : capabilitySwitch({
@@ -186,6 +222,9 @@ export function CliSection({ t, active, query, presetId, presetName, writable }:
       : null,
     changed ? React.createElement('p', { role: 'alert', style: { color: TOK.error } }, t(draft?.kind === 'delete' ? 'cli.changedDelete' : 'cli.changed')) : null,
     confirmation,
+    count,
+    provided,
+    connectorsError === null ? null : React.createElement('p', { role: 'status', className: 'ci-settings-description' }, t('cli.providedError', { error: connectorsError })),
     React.createElement('div', { className: 'ci-cli-workspace' }, editor, results),
   );
 }

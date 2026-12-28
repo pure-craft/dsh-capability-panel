@@ -1,15 +1,14 @@
 import { StringDecoder } from 'node:string_decoder';
-import { CLI_MAX_DOCUMENT_BYTES, CLI_PATH } from '../cli-contract.js';
+import { CLI_CONNECTORS_PATH, CLI_MAX_DOCUMENT_BYTES, CLI_PATH } from '../cli-contract.js';
 import { decodeCliDocument } from '../cli-wire.js';
 import type { InsightsBackfillResult, InsightsPayload, InsightsQuery } from '../insights-contract.js';
+import { isInsightsRange } from '../insights-contract.js';
 import type { ToolkitSettingsAccess } from './settings-scope.js';
-import { isLoopback } from '../loopback.js';
 import { buildPayload, EMPTY_STATE, parentDir } from './catalog.js';
 import type { CapabilityController } from './capabilities.js';
-import { createCliRegistry } from './cli.js';
+import { createCliRegistry, readCliConnectors } from './cli.js';
 import { errorMessage, HttpError } from './errors.js';
 import { restartMcpServer } from './mcp-connections.js';
-import { openFolder } from './open-folder.js';
 import { openSourceFolder } from './open-source-folder.js';
 import type { PresetToolController } from './preset-tools.js';
 import type { SessionOverrideStore } from './session-overrides.js';
@@ -75,10 +74,10 @@ export function readRequestBody(req: IncomingLike, maxBytes?: number): Promise<u
  * previous spelling was `cache = true` on the ERROR branch, which left a
  * transient 503 as the only cacheable response the route produced.
  */
-function json(res: ServerResponseLike, status: number, body: unknown, allowCaching = false): void {
+function json(res: ServerResponseLike, status: number, body: unknown): void {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    ...(allowCaching ? {} : { 'cache-control': 'no-store' }),
+    'cache-control': 'no-store',
   });
   res.end(JSON.stringify(body));
 }
@@ -136,13 +135,16 @@ export function createRouteHandler(
 ): (req: IncomingLike, res: ServerResponseLike) => Promise<void> {
   const cliRegistry = settingsAccess === undefined ? undefined : createCliRegistry(services, settingsAccess);
   return async (req, res) => {
-    if (!isLoopback(req)) {
-      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('forbidden');
-      return;
-    }
     try {
       const url = new URL(req.url ?? '/', 'http://dsh.local');
+      if (url.pathname === CLI_CONNECTORS_PATH) {
+        if (req.method !== 'GET') {
+          json(res, 405, { error: 'method not allowed' });
+          return;
+        }
+        json(res, 200, { connectors: await readCliConnectors(services) });
+        return;
+      }
       if (url.pathname === CLI_PATH) {
         if (req.method !== 'GET' && req.method !== 'PUT') {
           json(res, 405, { error: 'method not allowed' });
@@ -191,9 +193,13 @@ export function createRouteHandler(
         if (insights === undefined) throw new HttpError(503, 'insights unavailable');
         const requestedScope = url.searchParams.get('scope') ?? 'workspace';
         if (requestedScope !== 'workspace' && requestedScope !== 'global') throw new ClientRequestError('invalid insights scope');
+        const ranges = url.searchParams.getAll('range');
+        const range = ranges[0];
+        if (ranges.length > 1 || (range !== undefined && !isInsightsRange(range))) throw new ClientRequestError('invalid insights range');
         const sessionId = url.searchParams.get('session');
         const presetId = url.searchParams.get('preset');
-        const query: InsightsQuery = { scope: requestedScope, ...(sessionId ? { sessionId } : {}), ...(presetId ? { presetId } : {}) };
+        const query: InsightsQuery = { scope: requestedScope, ...(range === undefined ? {} : { range }),
+          ...(sessionId ? { sessionId } : {}), ...(presetId ? { presetId } : {}) };
         json(res, 200, backfill ? await insights.backfill(query) : await insights.read(query));
         return;
       }
@@ -222,8 +228,8 @@ export function createRouteHandler(
           res.end('method not allowed');
           return;
         }
-        const snapshot = stats.read();
-        json(res, 200, { logFile: stats.file, blocked: blockedCounts, records: snapshot.records, ...(snapshot.warnings.length > 0 ? { warnings: snapshot.warnings } : {}) }, true);
+        const snapshot = await stats.read();
+        json(res, 200, { blocked: blockedCounts, records: snapshot.records, ...(snapshot.warnings.length > 0 ? { warnings: snapshot.warnings } : {}) });
         return;
       }
       if (url.pathname === `${ROUTE}/reconnect`) {
@@ -348,9 +354,7 @@ export function createRouteHandler(
         } else if (folderPath === undefined && source !== 'bundled' && source !== 'runtime') {
           // Anything else is a preset name — look up its path.
           try {
-            const presets = await services.get('agentPresets', false)?.list();
-            const preset = presets?.find((p) => p.id === source || p.name === source);
-            if (preset !== undefined) folderPath = preset.path;
+            await services.get('agentPresets', false)?.list();
           } catch { /* preset lookup failed — leave folderPath undefined */ }
         }
         if (folderPath === undefined) {
@@ -358,14 +362,12 @@ export function createRouteHandler(
           return;
         }
         try {
-          // The Host's Session controller opens this path itself when the
-          // composition mounts one: it carries the shell-free per-platform
-          // opener and the deployment's native-opening policy. Our own opener
-          // stays the answer for a composition without it, and for a path the
-          // Host refuses to verify.
-          const outcome = await openSourceFolder(services.get('sessionController', false), folderPath, openFolder);
+          // Native opening is Host-owned: `desktopFiles` verifies the path
+          // through the composed filesystem and enforces sandbox policy.
+          // A refusal must stay a refusal (no local shell fallback).
+          const outcome = await openSourceFolder(services.get('desktopFiles', false), folderPath);
           if (outcome === 'unsupported') {
-            json(res, 500, { error: 'this deployment cannot open folders on a desktop' });
+            json(res, 503, { error: 'this deployment cannot open folders on a desktop' });
             return;
           }
           json(res, 200, { ok: true });

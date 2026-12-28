@@ -1,12 +1,7 @@
 import * as React from 'react';
-import { Collapsible } from '@base-ui/react/collapsible';
-import { Input } from '@base-ui/react/input';
-// Same host-graph discipline as the composer panel: the Menu primitive keeps
-// the picker's popup on the theme tokens a native <select> can never reach.
-import { Menu } from '@deepseek-ai/dsh-client-ui-primitives';
-import * as primitives from '@deepseek-ai/dsh-client-ui-primitives';
-// Icon names differ across host generations; icons.ts resolves whichever exists.
-import { IconChevronDown, IconFolderClose, IconRefresh, IconSearch } from './icons.js';
+import { Collapsible } from './collapsible.js';
+import { IconAgentPreset, IconChevronDown, IconFolderClose, IconRefresh } from './icons.js';
+import { CapabilitySearch, CategoryFilter, FilterPicker } from './capability-filters.js';
 import { resolveDisclosure } from './disclosure.js';
 import { disclosureRow } from './disclosure-row.js';
 import { toolRowIcon } from './row-icon.js';
@@ -552,13 +547,11 @@ function PresetPicker(props: {
   readonly onOpenChange: (open: boolean) => void;
 }): React.ReactElement {
   const { t } = props;
-  const ModeIcon = (primitives as { IconAgentPresetOutlineRegular?: typeof IconChevronDown }).IconAgentPresetOutlineRegular;
   return React.createElement(
-    Menu,
+    FilterPicker,
     {
       open: props.open,
-      align: 'start',
-      portal: true,
+      onOpenChange: props.onOpenChange,
       anchor: React.createElement(
         'button',
         {
@@ -571,7 +564,7 @@ function PresetPicker(props: {
           'aria-label': t('preset.choose', { name: props.selectedName }),
           onClick: () => { props.onOpenChange(!props.open); },
         },
-        ModeIcon === undefined ? null : React.createElement('span', { className: 'ci-preset-mode-icon', 'aria-hidden': true }, React.createElement(ModeIcon, { size: 16 })),
+        React.createElement('span', { className: 'ci-preset-mode-icon', 'aria-hidden': true }, React.createElement(IconAgentPreset, { size: 16 })),
         React.createElement('span', { className: 'ci-preset-picker-name' }, props.selectedName),
         React.createElement(
           'span',
@@ -586,25 +579,8 @@ function PresetPicker(props: {
           React.createElement('span', { className: 'ci-preset-mode-description' }, text.description ?? t('preset.noDescription'))) };
       }),
       ...(props.selectedId === null ? {} : { selectedId: props.selectedId }),
-      onSelect: (id: string) => { selectPreset(id); props.onOpenChange(false); },
-      onClose: () => { props.onOpenChange(false); },
+      onSelect: selectPreset,
     },
-  );
-}
-
-function CategoryFilter({ t, kind, counts, onChange }: {
-  readonly t: Translate;
-  readonly kind: CapabilityKind;
-  readonly counts: Record<Exclude<CapabilityKind, 'cli'>, number>;
-  readonly onChange: (kind: CapabilityKind) => void;
-}): React.ReactElement {
-  return React.createElement('div', { className: 'ci-category-filter', role: 'group', 'aria-label': t('preset.kindAria') },
-    ...(['skills', 'cli', 'mcp', 'system'] as const).map((value) => React.createElement('button', {
-      key: value,
-      type: 'button',
-      'aria-pressed': value === kind,
-      onClick: () => { onChange(value); },
-    }, t(`tab.${value}`), value === 'cli' ? null : React.createElement('span', { className: 'ci-category-count' }, counts[value]))),
   );
 }
 
@@ -772,20 +748,11 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
                 })),
               React.createElement('p', { className: 'ci-settings-description' }, selectedText?.description ?? t('preset.intro'))),
             React.createElement('div', { className: 'ci-preset-toolbar' },
-              selected === undefined ? null : React.createElement(CategoryFilter, { t, kind, counts, onChange: setKind }),
-              React.createElement('div', { className: 'ci-search' },
-                React.createElement(IconSearch, { size: 14 }),
-                React.createElement(Input, {
-                  className: 'ci-filter ci-preset-filter',
-                  value: query,
-                  placeholder: t('filter.placeholder'),
-                  'aria-label': t('filter.aria'),
-                  autoComplete: 'off',
-                  spellCheck: false,
-                  name: 'ci-preset-filter',
-                  onChange: (event: { target: { value: string } }) => { setQuery(event.target.value); },
-                  onKeyDown: (event: { key: string }) => { if (event.key === 'Escape' && filtering) setQuery(''); },
-                }))),
+               selected === undefined ? null : React.createElement(CategoryFilter<CapabilityKind>, {
+                 label: t('preset.kindAria'), value: kind, onChange: setKind,
+                 options: (['skills', 'cli', 'mcp', 'system'] as const).map((id) => ({ id, label: t(`tab.${id}`), ...(id === 'cli' ? {} : { count: counts[id] }) })),
+               }),
+               React.createElement(CapabilitySearch, { label: t('filter.aria'), placeholder: t('filter.placeholder'), name: 'ci-preset-filter', value: query, onChange: setQuery })),
           ),
           kind === 'cli' || view === null || !filtering
             ? null
@@ -802,6 +769,7 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
             presetId: selected?.id,
             presetName: selectedText?.name,
             writable,
+            locale: props.getLocaleSnapshot().active,
           }),
         ),
   );

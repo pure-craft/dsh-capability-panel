@@ -81,6 +81,7 @@ function fixture(options: FixtureOptions = {}) {
   const agentsById = new Map<unknown, typeof agent>([[agent.id, agent]]);
   const listeners: ((payload: { agent: unknown }) => unknown)[] = [];
   const selectedListeners: ((sessionId: unknown, presetId: unknown) => unknown)[] = [];
+  const disposedListeners: ((payload: unknown) => unknown)[] = [];
   const teardowns: (() => void)[] = [];
   // A gateable skill read models I/O still in flight when a preset switch
   // lands: the mutation queue must hold the reseed behind the pending seed.
@@ -106,7 +107,7 @@ function fixture(options: FixtureOptions = {}) {
       }
       if (name === 'tools') {
         return {
-          schemas: (scope?: unknown) => {
+          getAll: (scope?: unknown) => {
             schemaReads += 1;
             return [
             { name: 'run_code', description: 'transport' },
@@ -153,6 +154,7 @@ function fixture(options: FixtureOptions = {}) {
       if (event === 'agent/created') listeners.push(listener);
       if (event === 'agent-preset/selected') selectedListeners.push(listener);
       if (event === 'tools/change') toolsChangeListeners.push(listener);
+      if (event === 'agent/disposed') disposedListeners.push(listener);
     },
     effect(callback: () => (() => void) | void) {
       const dispose = callback();
@@ -162,7 +164,7 @@ function fixture(options: FixtureOptions = {}) {
   };
 
   const appendStats = vi.fn();
-  const capabilities = createCapabilityController(ctx as never, appendStats, {});
+  const capabilities = createCapabilityController(ctx as never, appendStats);
   let currentDefaults = options.defaults;
   const presetTools = {
     defaultsFor: () => {
@@ -213,6 +215,9 @@ function fixture(options: FixtureOptions = {}) {
     emitCreatedSync() {
       return listeners.map((listener) => listener({ agent }));
     },
+    async emitDisposed(payload: unknown) {
+      await Promise.all(disposedListeners.map((listener) => listener(payload)));
+    },
     disposeFiber() {
       for (const dispose of teardowns) dispose();
     },
@@ -225,7 +230,7 @@ describe('preset enforcement', () => {
   it('does not record a failed toggle as intent when the default tool registers later', async () => {
     const fx = fixture({ ...defaults(['late']), lateTools: ['late'] });
     await expect(fx.capabilities.set('session-1', 'system-tool', 'late', false)).rejects.toThrow('not available');
-    expect(fx.capabilities.state('session-1')?.userToggled.size).toBe(0);
+    expect(fx.capabilities.state('session-1')).toBeUndefined();
     fx.arriveLateTools();
     await fx.emitToolsChange();
     expect(fx.capabilities.state('session-1')?.systemTools.has('late')).toBe(true);
@@ -1144,5 +1149,38 @@ describe('concurrent seed reads', () => {
     expect(fx.registerSkill).toHaveBeenCalledOnce();
     fx.disposeFiber();
     expect(fx.skillDisposers[0]).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('agent disposal cleanup', () => {
+  it('drops session masks, note and queued mutations when the agent is disposed', async () => {
+    const fx = fixture({ ...defaults(['bash']) });
+    await fx.emitCreated();
+    expect(fx.capabilities.state('session-1')).toBeDefined();
+    await fx.emitDisposed({ agent: { id: 42 } });
+    await fx.emitDisposed({ agent: { id: '' } });
+    await fx.emitDisposed({});
+    expect(fx.capabilities.state('session-1')).toBeDefined();
+    // Two disposals for the same id race their queue cleanup: the first tail
+    // is no longer the map head when it settles, the second removes it.
+    await Promise.all([
+      fx.emitDisposed({ agent: { id: 'session-1' } }),
+      fx.emitDisposed({ agent: { id: 'session-1' } }),
+    ]);
+    expect(fx.capabilities.state('session-1')).toBeUndefined();
+    expect(fx.noteDispose).toHaveBeenCalledOnce();
+  });
+
+  it('contains a failing seed while applying stored positions', async () => {
+    const fx = fixture({ ...defaults(['bash']) });
+    vi.spyOn(fx.capabilities, 'seed').mockRejectedValueOnce(new Error('no registry'));
+    await expect(fx.emitCreated()).resolves.toBeUndefined();
+  });
+
+  it('contains a failing reseed on preset switch', async () => {
+    const fx = fixture({ ...defaults(['bash']) });
+    vi.spyOn(fx.capabilities, 'reseed').mockRejectedValueOnce(new Error('reseed failed'));
+    await expect(fx.emitSelected('session-1', 'alpha')).resolves.toBeUndefined();
   });
 });

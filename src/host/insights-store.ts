@@ -1,25 +1,53 @@
 import { z } from 'zod';
-import { insightsStateSchema } from './insights-fold.js';
+import { INSIGHTS_STATE_VERSION, readableInsightsStateSchema } from './insights-fold.js';
+import { domainFacility } from './domain.js';
 import type { InsightsContext } from './insights.js';
-const storedSchema = z.object({ header: z.string(), state: insightsStateSchema, next: z.number().int().nonnegative() });
+// Keep v1/v2 records readable as checkpoints, never as dated data. New writes
+// include the parser version and log revision so stale shell-command
+// projections are re-indexed and unchanged sessions can be skipped on backfill.
+const storedSchema = z.object({
+  header: z.string(),
+  stateVersion: z.literal(INSIGHTS_STATE_VERSION),
+  state: readableInsightsStateSchema,
+  next: z.number().int().nonnegative(),
+  revision: z.string().optional(),
+  complete: z.boolean().optional(),
+});
 export type StoredInsights = z.infer<typeof storedSchema>;
-interface Domain {
-  table(name: string): { get(key: string): StoredInsights | undefined; put(key: string, value: StoredInsights): Promise<void> };
-  close(): Promise<void>;
-}
-interface Facility { open(spec: unknown): Promise<Domain> }
+
+/** Matches `defineDomain({ name, version, layout, invalidRecords, tables })`. */
+export const insightsDomainSpec = {
+  name: 'capability_panel_insights',
+  version: 1,
+  layout: 'per-record',
+  invalidRecords: 'backup-and-skip',
+  tables: { sessions: { valueSchema: storedSchema } },
+} as const;
+
 export function createInsightsStore(ctx: InsightsContext) {
-  let opening: Promise<Domain | undefined> | undefined;
-  const open = (): Promise<Domain | undefined> => {
-    const facility = ctx.get('storageDomain', false) as Facility | undefined;
+  let opening: ReturnType<NonNullable<ReturnType<typeof domainFacility>>['open']> | undefined;
+  const open = () => {
+    const facility = domainFacility(ctx);
     if (facility === undefined) return Promise.resolve(undefined);
-    opening ??= facility.open({ name: 'capability_panel_insights', version: 1, layout: 'per-record',
-      invalidRecords: 'backup-and-skip', tables: { sessions: { valueSchema: storedSchema } } });
+    opening ??= facility.open(insightsDomainSpec);
     return opening;
   };
   return {
-    async get(id: string): Promise<StoredInsights | undefined> { return (await open())?.table('sessions').get(id); },
-    async put(id: string, value: StoredInsights): Promise<void> { await (await open())?.table('sessions').put(id, value); },
-    async close(): Promise<void> { await (await opening)?.close(); },
+    async get(id: string): Promise<StoredInsights | undefined> {
+      const domain = await open();
+      if (domain === undefined) return undefined;
+      const parsed = storedSchema.safeParse(domain.table('sessions').get(id));
+      return parsed.success ? parsed.data : undefined;
+    },
+    async put(id: string, value: StoredInsights): Promise<void> {
+      const domain = await open();
+      if (domain === undefined) return;
+      await domain.table('sessions').put(id, value);
+    },
+    async close(): Promise<void> {
+      if (opening === undefined) return;
+      const domain = await opening;
+      if (domain !== undefined) await domain.close();
+    },
   };
 }

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Collapsible } from '@base-ui/react/collapsible';
+import { Collapsible } from './collapsible.js';
 import { resolveDisclosure } from './disclosure.js';
 import { IconChevronDown, IconChevronUp } from './icons.js';
 

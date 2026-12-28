@@ -1,22 +1,22 @@
 /**
  * Browser half: a toolbar button in the composer trailing row, and the panel
  * it opens. The trigger keeps ContextMeter's chrome (28×28 ghost button,
- * pill radius, hover wash, 14px sliders glyph, Tooltip 200ms); the panel
- * itself is a Base UI Popover with enter/exit animation and proper focus
- * management, anchored `side=top align=end` to the trigger.
+ * pill radius, hover wash, 14px sliders glyph, host Tooltip 200ms); the panel
+ * is an owner-controlled anchored surface with outside-dismiss, Escape close
+ * and initial focus on the filter input.
  *
- * Component strategy: interactive behavior comes from @base-ui/react —
- * Switch for toggles, Collapsible for disclosures,
- * Tabs for the three capability sections, Popover for the shell, Input for
- * the always-visible filter. We write only token skins. Base UI is bundled per-plugin (Plan A):
- * it is a devDependency because tsdown auto-externalizes `dependencies`, and
- * the browser has no node_modules to resolve a leaked require.
+ * Component strategy: interactive controls come from the DSH exported UI
+ * package (`@deepseek-ai/dsh-client-ui-primitives/client`) — Switch, Input,
+ * SegmentedTabs, Tooltip and Menu — so the panel shares the host's design
+ * system and theme behavior. Disclosures and the anchored surface are small
+ * local wrappers over native semantics because the host exposes no matching
+ * primitive for those shapes.
  *
  * Information architecture: three sections become tabs (a 320px-wide stacked
- * list forced scrolling past whole sections to reach the next). While the
- * filter query is active the tabs collapse into one flat, fully-expanded
- * result list — a match can come from a description, so hidden detail would
- * make "why did this row match" unanswerable.
+ * list forced scrolling past whole sections to reach the next). The filter
+ * query narrows the active tab only, matching the settings panel: tabs stay
+ * available while searching, and every visible row expands so the text it
+ * matched on shows without a second click.
  *
  * Colors/typography come from the host's `--dsw-*` design tokens with hex
  * fallbacks so the panel never renders unstyled while a token is absent;
@@ -46,12 +46,11 @@ const FEEDBACK_URL = 'https://github.com/pure-craft/dsh-capability-panel/issues'
 // copy — the runtime calls `apply(ctx, config)`, never `apply(ctx, react)`.
 // tsdown keeps this import external so no second React instance is bundled.
 import * as React from 'react';
-// Same story for primitives: the module system resolves it to the host graph's
-// row (every shipped UI bundle requires it the same way), keeping Tooltip's
-// theme and i18n context singular. tsdown must NOT bundle it.
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
-// Icon names differ across host generations (pixel-suffixed before 0.1.7,
-// stroke-weight variants since); icons.ts resolves whichever the host has.
+// Interactive controls come from the DSH exported UI package; local icons stay
+// on the host token set and require no extra dependencies.
+import { Input, SegmentedTabs, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client';
+import { Collapsible } from './collapsible.js';
+import { AnchoredPopover } from './popover.js';
 import {
   IconSliders,
   IconFolderClose,
@@ -63,12 +62,6 @@ import {
 // The host glyph each kind of row leads with: skills, tools, and extension
 // servers. See row-icon.ts for the host surfaces each name comes from.
 import { serverRowIcon, skillRowIcon, toolRowIcon } from './row-icon.js';
-// Base UI's `react`/`react/jsx-runtime` imports stay external and resolve to
-// the host instance, exactly like our own (verified against shipped bundles).
-import { Collapsible } from '@base-ui/react/collapsible';
-import { Input } from '@base-ui/react/input';
-import { Popover } from '@base-ui/react/popover';
-import { Tabs } from '@base-ui/react/tabs';
 
 interface SlotContext {
   readonly slots: {
@@ -416,7 +409,9 @@ export function apply(ctx: SlotContext): void {
         mcp: payload?.mcp.length ?? 0,
         systemTools: payload?.systemTools.length ?? 0,
       };
-      const totalAll = totals.skills + totals.mcp + totals.systemTools;
+      const activeKind: 'skills' | 'mcp' | 'system' = tab === 'mcp' ? 'mcp' : tab === 'system' ? 'system' : 'skills';
+      const shownTotals = { skills: skills.length, mcp: mcp.length, system: systemTools.length };
+      const totalTotals = { skills: totals.skills, mcp: totals.mcp, system: totals.systemTools };
 
       const setOpen = (key: string, open: boolean) => {
         setExpanded((prev) => ({ ...prev, [key]: open }));
@@ -484,7 +479,7 @@ export function apply(ctx: SlotContext): void {
       };
 
       // The cell reserves phone layout space only. touchTarget attaches the
-      // 44px hit-area pseudo-element to the actual host/Base UI button, so a
+      // 44px hit-area pseudo-element to the actual host Switch button, so a
       // tap beside the unchanged capsule activates that same control once.
       const switchControl = (kind: 'skill' | 'mcp-server' | 'mcp-tool' | 'system-tool', name: string, enabled: boolean) =>
         h(
@@ -500,21 +495,6 @@ export function apply(ctx: SlotContext): void {
               if (sessionId !== null) void setCapability(sessionId, kind, name, checked);
             },
           }),
-        );
-
-      const groupLabel = (text: string, first: boolean) =>
-        h(
-          'div',
-          {
-            key: `group:${text}`,
-            style: {
-              fontWeight: 500,
-              color: TOK.textTertiary,
-              fontVariantNumeric: 'tabular-nums',
-              margin: first ? '0 0 2px' : '12px 0 2px',
-            },
-          },
-          text,
         );
 
       const nameText = (text: string, sourceLabel?: string) =>
@@ -858,136 +838,115 @@ export function apply(ctx: SlotContext): void {
           : null,
       ];
 
-      // Filtered: one flat, fully expanded result list. Otherwise: tabs.
-      const body = filtering
-        ? [
-            view !== null && view.total === 0 ? emptyNote(t('empty.match')) : null,
-            skills.length > 0 ? groupLabel(t('group.skills', { shown: skills.length, total: totals.skills }), true) : null,
-            ...skills.map(skillRow),
-            mcp.length > 0 ? groupLabel(t('group.mcp', { shown: mcp.length, total: totals.mcp }), skills.length === 0) : null,
-            ...mcp.map(serverRow),
-            systemTools.length > 0
-              ? groupLabel(t('group.system', { shown: systemTools.length, total: totals.systemTools }), skills.length === 0 && mcp.length === 0)
-              : null,
-            ...systemTools.map(systemRow),
-          ]
-        : [
-            h(
-              Tabs.Root,
-              {
-                key: 'tabs',
-                value: tab,
-                onValueChange: (value: string) => { setTab(value); },
-                style: { marginTop: '2px' },
-              },
-              h(
-                Tabs.List,
-                { 'aria-label': t('tabs.aria'), className: 'ci-tabs', style: { marginBottom: '6px' } },
-                h(Tabs.Tab, { value: 'skills', className: 'ci-tab' }, `${t('tab.skills')} ${totals.skills}`),
-                h(Tabs.Tab, { value: 'mcp', className: 'ci-tab' }, `${t('tab.mcp')} ${totals.mcp}`),
-                h(Tabs.Tab, { value: 'system', className: 'ci-tab', 'aria-label': t('tab.system.aria', { count: totals.systemTools }) }, `${t('tab.system')} ${totals.systemTools}`),
-              ),
-              h(
-                Tabs.Panel,
-                { value: 'skills' },
-                skills.length === 0 && payload !== null && !snap.loading
-                  ? emptyNote(t('empty.skills'))
-                  : h('div', {}, ...groupBySource(skills, (s) => s.group ?? s.source).flatMap(([groupKey, items], i) => [
-                      sourceSectionHeader(groupKey, items[0]!.source, items.length, i === 0, items.find((item) => item.path !== undefined)?.path, items.some((item) => item.path !== undefined)),
-                      ...items.map(skillRow),
-                    ])),
-              ),
-              h(
-                Tabs.Panel,
-                { value: 'mcp' },
-                mcp.length === 0 && payload !== null && !snap.loading
-                  ? emptyNote(t('empty.mcp'))
-                  : h('div', {}, ...groupBySource(mcp, (s) => s.source === undefined || s.source === 'host' ? 'host' : `preset:${s.source}`).flatMap(([groupKey, items], i) => [
-                      sourceSectionHeader(groupKey, items[0]!.source ?? 'host', items.length, i === 0, items.find((item) => item.path !== undefined)?.path, true),
-                      ...items.map(serverRow),
-                    ])),
-              ),
-              h(
-                Tabs.Panel,
-                { value: 'system' },
-                systemTools.length === 0 && payload !== null && !snap.loading
-                  ? emptyNote(t('empty.system'))
-                  : h('div', {}, ...systemTools.map(systemRow)),
-              ),
-            ),
-          ];
+      // Tabs stay visible while filtering so the query always applies within
+      // the active tab and the user can switch tabs without retyping it.
+      const tabItems = [
+        { value: 'skills' as const, label: `${t('tab.skills')} ${totals.skills}`, id: 'ci-panel-tab-skills', panelId: 'ci-panel-skills' },
+        { value: 'mcp' as const, label: `${t('tab.mcp')} ${totals.mcp}`, id: 'ci-panel-tab-mcp', panelId: 'ci-panel-mcp' },
+        { value: 'system' as const, label: `${t('tab.system')} ${totals.systemTools}`, id: 'ci-panel-tab-system', panelId: 'ci-panel-system' },
+      ] as const;
+      const skillsBody = skills.length === 0 && payload !== null && !snap.loading
+        ? emptyNote(t(filtering ? 'empty.match' : 'empty.skills'))
+        : h('div', {}, ...groupBySource(skills, (s) => s.group ?? s.source).flatMap(([groupKey, items], i) => [
+            sourceSectionHeader(groupKey, items[0]!.source, items.length, i === 0, items.find((item) => item.path !== undefined)?.path, items.some((item) => item.path !== undefined)),
+            ...items.map(skillRow),
+          ]));
+      const mcpBody = mcp.length === 0 && payload !== null && !snap.loading
+        ? emptyNote(t(filtering ? 'empty.match' : 'empty.mcp'))
+        : h('div', {}, ...groupBySource(mcp, (s) => s.source === undefined || s.source === 'host' ? 'host' : `preset:${s.source}`).flatMap(([groupKey, items], i) => [
+            sourceSectionHeader(groupKey, items[0]!.source ?? 'host', items.length, i === 0, items.find((item) => item.path !== undefined)?.path, true),
+            ...items.map(serverRow),
+          ]));
+      const systemBody = systemTools.length === 0 && payload !== null && !snap.loading
+        ? emptyNote(t(filtering ? 'empty.match' : 'empty.system'))
+        : h('div', {}, ...systemTools.map(systemRow));
+      const activePanel = tab === 'skills' ? skillsBody : tab === 'mcp' ? mcpBody : systemBody;
+      const body = [
+        h(
+          'div',
+          { key: 'tabs', style: { marginTop: '2px' } },
+          h('div', { style: { marginBottom: '6px' } },
+            h(SegmentedTabs<string>, {
+              items: tabItems,
+              value: tab,
+              label: t('tabs.aria'),
+              size: 'sm',
+              onChange: (value: string) => { setTab(value); },
+            })),
+          h('div', { role: 'tabpanel', id: `ci-panel-${tab}`, 'aria-labelledby': `ci-panel-tab-${tab}` }, activePanel),
+        ),
+      ];
 
-      return h(
-        Popover.Root,
-        { open: snap.open, onOpenChange: syncOpen },
+      const trigger = h(
         // The ContextMeter trigger's chrome, verbatim: 28×28, pill radius,
         // secondary label color, hover-only wash.
+        Tooltip,
+        { label: t('trigger.tooltip'), side: 'top', delayMs: 200, disabled: snap.open },
         h(
-          Tooltip,
-          { label: t('trigger.tooltip'), side: 'top', delayMs: 200, disabled: snap.open },
-          h(
-            Popover.Trigger,
-            {
-              className: 'ci-trigger',
-              'aria-label': t('trigger.tooltip'),
-              style: {
-                display: 'grid',
-                placeItems: 'center',
-                width: '28px',
-                height: '28px',
-                padding: 0,
-                border: 'none',
-                borderRadius: '999px',
-                background: 'transparent',
-                color: TOK.textSecondary,
-                cursor: 'pointer',
-                flex: 'none',
-                font: 'inherit',
-              },
+          'button',
+          {
+            type: 'button',
+            className: 'ci-trigger',
+            'aria-label': t('trigger.tooltip'),
+            'aria-haspopup': 'dialog',
+            'aria-expanded': snap.open,
+            onClick: () => { syncOpen(!snap.open); },
+            style: {
+              display: 'grid',
+              placeItems: 'center',
+              width: '28px',
+              height: '28px',
+              padding: 0,
+              border: 'none',
+              borderRadius: '999px',
+              background: 'transparent',
+              color: TOK.textSecondary,
+              cursor: 'pointer',
+              flex: 'none',
+              font: 'inherit',
             },
-            slidersIcon(14),
-          ),
+          },
+          slidersIcon(14),
         ),
-        h(
-          Popover.Portal,
-          {},
-          h(
-            Popover.Positioner,
-            { side: 'top', align: 'end', sideOffset: 8, collisionPadding: 8, style: { zIndex: 100 } },
-            h(
-              Popover.Popup,
-              {
-                className: 'ci-panel',
-                'aria-label': t('panel.aria'),
-                style: {
-                  boxSizing: 'border-box',
-                  // Width and max height live in `.ci-panel` (styles.ts) so the
-                  // phone media query can shrink them; an inline value would
-                  // always win over that rule and keep the panel wider than a
-                  // phone screen.
-                  // The host's pinned-footer model (its Menu primitive): the
-                  // popup is a flex column, content scrolls inside the middle
-                  // viewport, and the footer is a flex:none row below it so it
-                  // stays visible no matter how long the list gets.
-                  display: 'flex',
-                  flexDirection: 'column',
-                  overflow: 'hidden',
-                  padding: '10px 12px',
-                  background: TOK.menuBg,
-                  // 0.1.7's menu surface color is translucent; the host always
-                  // pairs it with this blur (the HoverCard recipe), otherwise
-                  // the panel reads as a dirty see-through.
-                  backdropFilter: TOK.menuBlur,
-                  color: TOK.textSecondary,
-                  border: `1px solid ${TOK.menuBorder}`,
-                  borderRadius: '12px',
-                  boxShadow: TOK.menuShadow,
-                  fontFamily: TOK.fontFamily,
-                  fontSize: '12px',
-                  lineHeight: '20px',
-                  cursor: 'default',
-                },
-              },
+      );
+
+      return h(
+        AnchoredPopover,
+        {
+          open: snap.open,
+          onOpenChange: syncOpen,
+          anchor: trigger,
+          label: t('panel.aria'),
+          className: 'ci-panel',
+          style: {
+            boxSizing: 'border-box',
+            // Width and max height live in `.ci-panel` (styles.ts) so the
+            // phone media query can shrink them; an inline value would
+            // always win over that rule and keep the panel wider than a
+            // phone screen.
+            // The host's pinned-footer model (its Menu primitive): the
+            // popup is a flex column, content scrolls inside the middle
+            // viewport, and the footer is a flex:none row below it so it
+            // stays visible no matter how long the list gets.
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            padding: '10px 12px',
+            background: TOK.menuBg,
+            // 0.1.7's menu surface color is translucent; the host always
+            // pairs it with this blur (the HoverCard recipe), otherwise
+            // the panel reads as a dirty see-through.
+            backdropFilter: TOK.menuBlur,
+            color: TOK.textSecondary,
+            border: `1px solid ${TOK.menuBorder}`,
+            borderRadius: '12px',
+            boxShadow: TOK.menuShadow,
+            fontFamily: TOK.fontFamily,
+            fontSize: '12px',
+            lineHeight: '20px',
+            cursor: 'default',
+          },
+        },
 
               h(
                 'div',
@@ -1020,55 +979,26 @@ export function apply(ctx: SlotContext): void {
                 h(
                   'div',
                   { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-                  h(
-                    'div',
-                    { style: { position: 'relative', flex: '1 1 auto', display: 'flex', alignItems: 'center' } },
-                    h(
-                      'span',
-                      {
-                        style: {
-                          position: 'absolute',
-                          left: '8px',
-                          color: TOK.textTertiary,
-                          display: 'grid',
-                          pointerEvents: 'none',
-                        },
-                      },
-                      searchIcon(14),
-                    ),
-                    h(Input, {
-                      className: 'ci-filter',
-                      value: query,
-                      placeholder: t('filter.placeholder'),
-                      'aria-label': t('filter.aria'),
-                      // Not a credential field: keep password managers and the
-                      // spellchecker out of it.
-                      autoComplete: 'off',
-                      spellCheck: false,
-                      name: 'ci-filter',
-                      onChange: (event: { target: { value: string } }) => { setQuery(event.target.value); },
-                      onKeyDown: (event: { key: string; stopPropagation: () => void }) => {
-                        // With a query, Escape clears it and the panel stays
-                        // open; empty, it bubbles up and closes the panel.
-                        if (event.key !== 'Escape' || !filtering) return;
-                        event.stopPropagation();
-                        setQuery('');
-                      },
-                      style: {
-                        flex: '1 1 auto',
-                        minWidth: 0,
-                        height: '26px',
-                        boxSizing: 'border-box',
-                        padding: '0 8px 0 26px',
-                        border: `1px solid ${TOK.border}`,
-                        borderRadius: '6px',
-                        background: TOK.bgBase,
-                        color: TOK.textPrimary,
-                        font: 'inherit',
-                        outline: 'none',
-                      },
-                    }),
-                  ),
+                  h(Input, {
+                    icon: searchIcon(14),
+                    className: 'ci-filter',
+                    value: query,
+                    placeholder: t('filter.placeholder'),
+                    'aria-label': t('filter.aria'),
+                    // Not a credential field: keep password managers and the
+                    // spellchecker out of it.
+                    autoComplete: 'off',
+                    spellCheck: false,
+                    name: 'ci-filter',
+                    onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setQuery(event.currentTarget.value); },
+                    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+                      // With a query, Escape clears it and the panel stays
+                      // open; empty, it bubbles up and closes the panel.
+                      if (event.key !== 'Escape' || !filtering) return;
+                      event.stopPropagation();
+                      setQuery('');
+                    },
+                  }),
                   filtering
                     ? h(
                         'button',
@@ -1105,7 +1035,7 @@ export function apply(ctx: SlotContext): void {
                         'aria-live': 'polite',
                         style: { marginTop: '4px', color: TOK.textTertiary, fontVariantNumeric: 'tabular-nums' },
                       },
-                      t('filter.count', { shown: view?.total ?? 0, total: totalAll }),
+                      t('filter.count', { shown: shownTotals[activeKind], total: totalTotals[activeKind] }),
                     )
                   : null,
               ),
@@ -1153,9 +1083,6 @@ export function apply(ctx: SlotContext): void {
                   t('footer.feedback'),
                 ),
               ),
-            ),
-          ),
-        ),
       );
     }),
   );

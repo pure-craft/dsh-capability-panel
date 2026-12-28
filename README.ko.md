@@ -20,8 +20,8 @@
 | 무엇 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)(`dsh`) 웹 플러그인: 스킬 & MCP 관리 패널로, 현재 세션의 스킬(skills)·MCP 서버(MCP servers)·시스템 도구(tools)와 그 실제 인컨텍스트 상태를 나열하고 개별 전환 |
 | 용도 | "왜 에이전트가 이 스킬을 모르지?" 해결. 로드된 스킬이 프루닝/컴팩션에서 살아남았는지 확인. 특정 도구나 MCP 서버를 이 세션에서만 끄기. 프리셋별 기본 capability 세트 설정. 비활성화 후 차단된 호출 횟수 계측 |
 | 설치 | `dsh plugin --profile web add dsh-capability-panel`(설치 후 dsh 재시작) |
-| 요구 사항 | DSH 웹 UI. `0.3.0-rc.1` 지원. 전체 버전 범위는 `engines.dsh` 참조. `@deepseek-ai/*` peer는 모두 호스트가 제공 |
-| 데이터 | 설정 섹션: dsh 0.1.7+에서는 활성 profile 패치 내 이 플러그인 엔트리 자신의 Config(엔트리 id로 주소 지정), ≤ 0.1.6에서는 `$DSH_HOME/settings.yaml`의 `capability-panel` 네임스페이스. 통계는 `$DSH_HOME/capability-panel/stats.jsonl`. loopback API `/api/capability-panel` |
+| 요구 사항 | DSH 0.4 웹 UI(`^0.4.0-rc.1`, 정확한 범위는 `engines.dsh` 참조). `@deepseek-ai/*` peer는 모두 호스트가 제공 |
+| 데이터 | 설정 섹션은 활성 profile 패치 내 이 플러그인 엔트리의 volatile Config(쓰기는 호스트 `configEditor` 경유). 차단 통계는 호스트 `storageDomain`의 `capability_panel_stats`, 전역 인사이트 인덱스는 `capability_panel_insights`. API `/api/capability-panel`은 호스트 webServer 인증으로 보호 |
 | 패키지 | npm의 `dsh-capability-panel`. bundle id는 `capability-panel` |
 
 ## 왜
@@ -56,14 +56,14 @@
 
 ## 프로덕션 등급
 
-- **철저한 테스트**: 580+ 테스트. typecheck, 타입 인식 lint, 100% 커버리지 게이트(문/분기/함수/행)를 CI에서 모든 push와 PR에 강제합니다.
+- **철저한 테스트**: 700+ 테스트. typecheck, 타입 인식 lint, 100% 커버리지 게이트(문/분기/함수/행)를 CI에서 모든 push와 PR에 강제합니다.
 - **정직한 실패**: 읽기(스킬 레지스트리, 세션 뷰, 설정 저장소) 중 하나라도 실패하면 패널은 부분 데이터와 명시적인 degraded 안내를 표시합니다——읽기 실패를 빈 목록으로 위장하지 않습니다.
 - **쓰기 경합 없음**: 프리셋 기본값과 세션 스위치는 하나의 직렬화된 쓰기 큐를 공유하므로, 두 패널이 동시에 써도 서로를 덮어쓰지 않습니다.
 - **호스트에 부담 없음**: agent 생성 리스너는 실패를 완전히 격리——플러그인의 어떤 예외도 세션 시작을 막지 못합니다.
-- **로컬 퍼스트, 네트워크 제로**: 데이터 라우트는 loopback 호출만 허용하고, 플러그인은 외부 호출·텔레메트리·서드파티 서비스를 전혀 사용하지 않습니다——설정과 통계는 로컬 `$DSH_HOME`에만 남습니다("데이터 저장 위치" 참조).
+- **로컬 퍼스트, 네트워크 제로**: 데이터 라우트는 호스트 `webServer`에 등록되어 호스트 인증과 `no-store` 정책을 따릅니다. 플러그인은 외부 호출·텔레메트리·서드파티 서비스를 전혀 사용하지 않습니다——설정·통계·인사이트는 호스트 관리 로컬 스토리지에만 남습니다("데이터 저장 위치" 참조).
 - **거대한 세션에서도 즉시 열림**: 6만 이벤트, 수십 MB 로그의 세션에서도 패널은 바로 열립니다——제로카피 surface 읽기, 열릴 때 한 번만 읽고, 폴이나 백그라운드 작업 없음.
 - **히스토리를 보존하는 스위치**: 스위치는 대화 히스토리를 절대 다시 쓰지 않습니다——비활성화된 capability는 로그에 그대로 남고, "이것들은 꺼짐" 노트는 조립할 때마다 재계산됩니다. 모든 스위치는 되돌릴 수 있는 결정이지, 돌이킬 수 없는 수술이 아닙니다.
-- **공식 확장 포인트만 사용**: 모든 capability는 dsh의 공식 이음새(`tools.restrict`, settings 네임스페이스, UI slots)에서 옵니다——몽키 패칭이 없어 호스트 업그레이드에 훨씬 강합니다.
+- **공식 확장 포인트만 사용**: 모든 capability는 DSH 0.4의 공개 이음새(`Config`/`configEditor`, `storageDomain`, `mcpManager`, `desktopFiles`, `tools.getAll`/`tools.restrict`, `connectorAccounts`, `sessionProjections`, UI slots)에서 오며, UI 컨트롤도 DSH가 내보내는 UI 패키지(`@deepseek-ai/dsh-client-ui-primitives/client`)를 사용합니다. Base UI나 호스트 내부 store 패키지 의존성과 몽키 패칭은 없습니다.
 - **테마는 공짜**: 모든 색상은 호스트 design token이고 아이콘·스위치·세그먼트 컨트롤은 호스트 컴포넌트——라이트/다크와 언어 전환이 호스트를 자동으로 따르며, 유지할 테마 코드가 없습니다.
 - **i18n 친화**: 패널 문구는 호스트 UI 언어(中文/English)를 따르고, 문서는 4개 언어로 섹션을 맞춰 유지합니다.
 
@@ -77,7 +77,7 @@ dsh plugin --profile web add github:pure-craft/dsh-capability-panel
 
 설치 후 dsh를 재시작해야 적용됩니다.
 
-DeepSeek Harness의 웹 UI(`dsh web` 또는 데스크톱 앱)가 필요합니다. DSH `0.3.0-rc.1`을 지원하며, 이전 버전의 호환 범위는 `engines.dsh`를 참조하세요. 호스트에서 프리셋 경로를 제공하지 않으면 이름으로 폴더를 열 수 없습니다. `@deepseek-ai/*` 런타임 의존성은 모두 호스트가 제공하므로 추가 설치가 필요 없습니다.
+DeepSeek Harness의 웹 UI(`dsh web` 또는 데스크톱 앱)가 필요합니다. DSH 0.4(최소 `0.4.0-rc.1`)를 지원합니다. 0.3 이하 호환 분기는 제거되었습니다. `@deepseek-ai/*` 런타임 의존성은 모두 호스트가 제공하므로 추가 설치가 필요 없습니다.
 
 **사전 설정 불필요.** 재시작 후 다음 위치에서 접근할 수 있습니다:
 
@@ -110,10 +110,11 @@ DeepSeek Harness의 웹 UI(`dsh web` 또는 데스크톱 앱)가 필요합니다
 
 ## 데이터 저장 위치
 
-- 프리셋 기본값과 세션 바인딩 스위치 위치: dsh 0.1.7+에서는 활성 profile 패치(`~/.dsh/profiles/<profile>/cordis.patch.yml`, 엔트리 id로 주소 지정) 내 이 플러그인 엔트리 자신의 Config. dsh ≤ 0.1.6에서는 `$DSH_HOME/settings.yaml`의 `capability-panel` 네임스페이스. 세션 스위치는 `sessions.<sessionId>` 아래, 최대 200개 세션, 오래된 것부터 eviction. 하니스는 로드되지 않은 플러그인의 섹션을 절대 삭제하지 않으므로, 제거 후에도 직접 지우기 전까지 유지됩니다.
-- 차단 통계: `$DSH_HOME/capability-panel/stats.jsonl`. `curl 'http://127.0.0.1:3080/api/capability-panel/stats'`로 직접 읽을 수 있습니다.
+- 프리셋 기본값·CLI 등록·인사이트 진입 플래그·세션 바인딩 스위치 위치는 활성 profile 패치 내 이 플러그인 엔트리의 volatile Config에 저장됩니다(호스트 `configEditor.edit()`로 읽기-수정-쓰기, 주석과 검증 유지). 세션 스위치는 `sessions.<sessionId>` 아래, 최대 200개 세션, 오래된 것부터 eviction.
+- 차단 통계는 호스트 `storageDomain`의 `capability_panel_stats`에 저장됩니다. 기존 `$DSH_HOME/capability-panel/stats.jsonl`은 첫 읽기 때 한 번 가져온 뒤 `stats.jsonl.migrated`로 이름이 변경됩니다.
+- 인사이트 체크포인트는 `capability_panel_insights`에 세션별로 저장됩니다. 페이지를 여는 것만으로는 라이브 surface와 체크포인트만 읽고, 과거 이력은 **과거 세션 인덱싱**으로 필요할 때 처리합니다.
 
-데이터 라우트는 loopback 호출만 허용합니다.
+데이터 라우트 `/api/capability-panel`은 호스트 `webServer`에 등록되며 인증은 호스트가 수행합니다. 모든 JSON 응답은 `cache-control: no-store`입니다.
 
 ## 개발
 

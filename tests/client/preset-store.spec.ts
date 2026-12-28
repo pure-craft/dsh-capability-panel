@@ -1,17 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@deepseek-ai/dsh-client-store', () => ({
-  createSnapshotStore<T>(initial: T) {
-    let state = initial;
-    const listeners = new Set<() => void>();
-    return {
-      getSnapshot: () => state,
-      subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); },
-      set(next: T) { state = next; for (const listener of listeners) listener(); },
-    };
-  },
-}));
-
 function response(body: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) } as Response;
 }

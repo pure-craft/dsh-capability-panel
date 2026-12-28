@@ -45,6 +45,10 @@ describe('dictionaries', () => {
       'detail.tools',
       'action.enable',
       'action.disable',
+      'cli.connector.feishu',
+      'cli.connector.wecom',
+      'cli.connector.dingtalk',
+      'cli.connector.tencent-meeting',
     ]) {
       expect(zh, `zh is missing ${key}`).toHaveProperty(key);
       expect(en, `en is missing ${key}`).toHaveProperty(key);

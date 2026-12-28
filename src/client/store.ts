@@ -1,4 +1,4 @@
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
+import { createSnapshotStore } from './snapshot-store.js';
 import type { InspectorPayload } from '../contract.js';
 import { parseInspectorPayload } from '../wire.js';
 

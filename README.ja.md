@@ -20,8 +20,8 @@
 | 概要 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)(`dsh`)の web プラグイン。スキル & MCP 管理パネルとして、現在のセッションのスキル(skills)・MCP サーバー(MCP servers)・システムツール(tools)と、その真のコンテキスト内状態を一覧し、個別に切り替える |
 | 用途 | 「なぜエージェントはこのスキルを知らないのか」の解明。ロード済みスキルがプルーニング/コンパクションを生き残ったかの確認。特定のツールや MCP サーバーをこのセッションだけで無効化。プリセットごとのデフォルト能力セットの設定。無効化後にブロックされた呼び出し回数の計測 |
 | インストール | `dsh plugin --profile web add dsh-capability-panel`(その後 dsh を再起動) |
-| 要件 | DSH の Web UI。`0.3.0-rc.1` に対応。全対応範囲は `engines.dsh` を参照。`@deepseek-ai/*` の peer はすべてホストが提供 |
-| データ | 設定セクション: dsh 0.1.7+ ではアクティブな profile パッチ内の本プラグインエントリ自身の Config(エントリ id でアドレス)、≤ 0.1.6 では `$DSH_HOME/settings.yaml` の `capability-panel` 名前空間。統計は `$DSH_HOME/capability-panel/stats.jsonl`。loopback API `/api/capability-panel` |
+| 要件 | DSH 0.4 の Web UI（`^0.4.0-rc.1`。全対応範囲は `engines.dsh` を参照）。`@deepseek-ai/*` の peer はすべてホストが提供 |
+| データ | 設定セクションはアクティブな profile パッチ内の本プラグインエントリの volatile Config（書き込みはホストの `configEditor` 経由）。ブロック統計はホストの `storageDomain` の `capability_panel_stats`、グローバル洞察インデックスは `capability_panel_insights`。API `/api/capability-panel` はホスト webServer の認証で保護 |
 | パッケージ | npm の `dsh-capability-panel`。bundle id は `capability-panel` |
 
 ## なぜ
@@ -56,14 +56,14 @@
 
 ## プロダクション品質
 
-- **充実したテスト**: 580+ のテスト。typecheck・型認識 lint・100% カバレッジゲート(ステートメント/分岐/関数/行)を CI で push と PR のたびに強制。
+- **充実したテスト**: 700+ のテスト。typecheck・型認識 lint・100% カバレッジゲート(ステートメント/分岐/関数/行)を CI で push と PR のたびに強制。
 - **失敗をごまかさない**: いずれかの読み取り(スキルレジストリ、セッションビュー、設定ストア)が失敗しても、パネルは部分データと明確なデグレード通知を表示——読み取り失敗を空リストに見せかけません。
 - **書き込み競合なし**: プリセットのデフォルトとセッションスイッチは 1 つの直列化書き込みキューを共有し、2 つのパネルが同時に書いても互いを上書きしません。
 - **ホストの足を引っ張らない**: agent 作成リスナーは完全に失敗を隔離——プラグインのどんな例外もセッション開始を止めません。
-- **ローカルファースト、ネットワーク不要**: データルートは loopback のみを受け付け、プラグインは外部呼び出し・テレメトリ・サードパーティサービスを一切使いません——設定と統計はすべてローカルの `$DSH_HOME` に留まります(「データの保存場所」参照)。
+- **ローカルファースト、ネットワーク不要**: データルートはホストの `webServer` に登録され、ホストの認証と `no-store` 方針を引き継ぎます。プラグインは外部呼び出し・テレメトリ・サードパーティサービスを一切使いません——設定・統計・洞察はホスト管理のローカルストレージに留まります(「データの保存場所」参照)。
 - **巨大なセッションでも瞬時に開く**: 6 万イベント・数十 MB のログを持つセッションでも、パネルは即座に開きます——ゼロコピーの surface 読み取り、開いたときの 1 回だけ、ポーリングもバックグラウンド処理もなし。
 - **履歴を保全するスイッチ**: スイッチは会話履歴を決して書き換えません——無効化された能力はログにそのまま残り、「これらはオフ」のノートは組み立てごとに再計算されます。すべてのスイッチは元に戻せる決定であり、不可逆な手術ではありません。
-- **公式の拡張ポイントのみ**: すべての能力は dsh の正式な接缝(`tools.restrict`、settings 名前空間、UI slots)から来ており、モンキーパッチはなし——ホストのアップグレードで壊れにくい構造です。
+- **公式の拡張ポイントのみ**: すべての能力は DSH 0.4 の公開接点（`Config`/`configEditor`、`storageDomain`、`mcpManager`、`desktopFiles`、`tools.getAll`/`tools.restrict`、`connectorAccounts`、`sessionProjections`、UI slots）から来ており、UI コントロールも DSH がエクスポートする UI パッケージ（`@deepseek-ai/dsh-client-ui-primitives/client`）を使います。Base UI やホスト内部 store パッケージへの依存はなく、モンキーパッチもありません。
 - **テーマはタダ**: 色はすべてホストの design token、アイコン・スイッチ・セグメントコントロールはホストのコンポーネント——ライト/ダークや言語切り替えはホストに自動追従し、テーマコードの保守は不要です。
 - **i18n フレンドリー**: パネル文言はホストの UI 言語(中国語/英語)に追従し、ドキュメントは 4 言語で章立てを揃えています。
 
@@ -77,7 +77,7 @@ dsh plugin --profile web add github:pure-craft/dsh-capability-panel
 
 インストール後は dsh の再起動が必要です。
 
-DeepSeek Harness の Web UI（`dsh web` またはデスクトップアプリ）が必要です。DSH `0.3.0-rc.1` に対応しています。旧バージョンの対応範囲は `engines.dsh` を参照してください。ホストがプリセットのパスを提供しない場合は、名前からフォルダを開けません。`@deepseek-ai/*` の実行時依存関係はすべてホストが提供するため、別途インストールは不要です。
+DeepSeek Harness の Web UI（`dsh web` またはデスクトップアプリ）が必要です。DSH 0.4（最低 `0.4.0-rc.1`）に対応しています。0.3 以前の互換分岐は削除されました。`@deepseek-ai/*` の実行時依存関係はすべてホストが提供するため、別途インストールは不要です。
 
 **事前設定不要。** 再起動後、次の場所からアクセスできます:
 
@@ -110,10 +110,11 @@ DeepSeek Harness の Web UI（`dsh web` またはデスクトップアプリ）�
 
 ## データの保存場所
 
-- プリセットのデフォルトとセッション単位のスイッチ位置: dsh 0.1.7+ ではアクティブな profile パッチ(`~/.dsh/profiles/<profile>/cordis.patch.yml`、エントリ id でアドレス)内の本プラグインエントリ自身の Config。dsh ≤ 0.1.6 では `$DSH_HOME/settings.yaml` の `capability-panel` 名前空間。セッション単位のスイッチは `sessions.<sessionId>` 配下、最大 200 セッション、古いものから eviction。ハーネスはロードされていないプラグインのセクションを決して削除しないため、アンインストール後も残ります。
-- ブロック統計:`$DSH_HOME/capability-panel/stats.jsonl`。`curl 'http://127.0.0.1:3080/api/capability-panel/stats'` で直接読めます。
+- プリセットのデフォルト・CLI 登録・洞察入口のフラグ・セッション単位のスイッチ位置は、アクティブな profile パッチ内の本プラグインエントリの volatile Config に保存されます（ホストの `configEditor.edit()` で読み書きし、コメントと検証を保持）。セッションスイッチは `sessions.<sessionId>` 配下、最大 200 セッション、古いものから eviction。
+- ブロック統計はホストの `storageDomain` の `capability_panel_stats` に保存されます。旧 `$DSH_HOME/capability-panel/stats.jsonl` は初回読み取り時に一度だけ取り込まれ、`stats.jsonl.migrated` にリネームされます。
+- 洞察チェックポイントは `capability_panel_insights` にセッション単位で保存されます。ページを開くだけではライブ surface とチェックポイントのみを読み、履歴の取り込みは「履歴インデックス作成」で必要時に実行します。
 
-データルートは loopback 呼び出しのみを受け付けます。
+データルート `/api/capability-panel` はホストの `webServer` に登録され、認証はホストが行います。JSON 応答は常に `cache-control: no-store` です。
 
 ## 開発
 

@@ -17,7 +17,7 @@ async function call(path: string, method = 'GET', body?: unknown, available = tr
     available ? { scope: () => ({ get: () => settings, replace }), serialize: async work => work() } : undefined);
   let status = 0;
   let text = '';
-  const pending = handler({ method, url: `/api/capability-panel/insights${path}`, headers: { host: '127.0.0.1', 'content-type': contentType }, socket: { remoteAddress: '127.0.0.1' }, on(event: string, fn: (value?: unknown) => void) { listeners.set(event, fn); } },
+  const pending = handler({ method, url: `/api/capability-panel/insights${path}`, headers: { host: '127.0.0.1', 'content-type': contentType }, on(event: string, fn: (value?: unknown) => void) { listeners.set(event, fn); } },
     { writeHead(code: number) { status = code; }, end(value?: string) { text = value ?? ''; } });
   listeners.get('data')?.(JSON.stringify(body ?? {})); listeners.get('end')?.();
   await pending;
@@ -25,12 +25,13 @@ async function call(path: string, method = 'GET', body?: unknown, available = tr
 }
 describe('insights routes', () => {
   it('passes bounded scope selectors to read and backfill', async () => {
-    const get = await call('?session=s&scope=global&preset=dev');
+    const get = await call('?session=s&scope=global&preset=dev&range=7d');
     expect((await call('')).status).toBe(200);
     expect(get.status).toBe(200);
-    expect(get.read).toHaveBeenCalledWith({ sessionId: 's', scope: 'global', presetId: 'dev' });
-    const post = await call('/backfill?session=s', 'POST');
-    expect(post.backfill).toHaveBeenCalledWith({ sessionId: 's', scope: 'workspace' });
+    expect(get.read).toHaveBeenCalledWith({ sessionId: 's', scope: 'global', presetId: 'dev', range: '7d' });
+    expect((await call('?scope=global&range=all')).read).toHaveBeenCalledWith({ scope: 'global', range: 'all' });
+    const post = await call('/backfill?session=s&range=30d', 'POST');
+    expect(post.backfill).toHaveBeenCalledWith({ sessionId: 's', scope: 'workspace', range: '30d' });
   });
   it('persists only visibility with all other settings preserved', async () => {
     expect(JSON.parse((await call('/preferences')).text)).toEqual({ insightsEntry: true });
@@ -50,6 +51,9 @@ describe('insights routes', () => {
     ['/backfill', 'GET', undefined, true, 'application/json', 405],
     ['/backfill', 'POST', {}, true, 'text/plain', 415],
     ['?scope=invalid', 'GET', undefined, true, 'application/json', 400],
+    ['?range=14d', 'GET', undefined, true, 'application/json', 400],
+    ['?range=7d&range=all', 'GET', undefined, true, 'application/json', 400],
+    ['/backfill?range=', 'POST', undefined, true, 'application/json', 400],
     ['', 'GET', undefined, false, 'application/json', 503],
     ['/preferences', 'GET', undefined, false, 'application/json', 503],
     ['/preferences', 'DELETE', undefined, true, 'application/json', 405],

@@ -1,4 +1,4 @@
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
+import { createSnapshotStore } from './snapshot-store.js';
 
 export type {
   PresetMcpServer as PresetMcpView,

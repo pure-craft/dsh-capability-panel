@@ -31,21 +31,22 @@ export const TOK = {
 export const PANEL_CSS = [
   '.ci-trigger:focus-visible,.ci-switch:focus-visible,.ci-iconbtn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px;border-radius:999px}',
   '.ci-disclosure-trigger:focus-visible,.ci-server-trigger:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px;border-radius:4px}',
-  '.ci-tab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px;border-radius:6px}',
   '.ci-trigger:hover,.ci-iconbtn:hover,.ci-server-trigger:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
   '.ci-switch:hover:not(:disabled){filter:brightness(1.12)}',
   '.ci-row-head{display:flex;align-items:center;gap:8px;padding:6px 8px;margin:0 -8px;border-radius:8px}',
   '.ci-row-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
   '.ci-row-head .ci-send{opacity:0;transition:opacity .12s}',
   '.ci-row-head:hover .ci-send,.ci-row-head:focus-within .ci-send{opacity:1}',
-  '.ci-filter:focus{border-color:var(--dsw-alias-state-business-primary,#4176e6)}',
-  '.ci-filter:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:0}',
-  '.ci-filter::placeholder{color:var(--dsw-alias-label-tertiary,#81858c)}',
+  '.ci-filter{flex:1 1 auto;min-width:0;width:100%;height:30px;box-sizing:border-box}',
+  '.ci-filter input,.ci-preset-filter input{font-size:13px}',
+  '.ci-filter input::placeholder,.ci-preset-filter input::placeholder{color:var(--dsw-alias-label-tertiary,#81858c)}',
+  '.ci-popover-anchor{display:inline-flex;min-width:0}',
   // The panel is capped to the visual viewport, not a fixed 480px: on a phone
   // a 480px popup pushed the switch column off screen entirely, so the toggles
   // could not be tapped at all. min() keeps the desktop width and shrinks only
   // when the viewport is narrower.
-  '.ci-panel{width:min(480px,calc(100vw - 16px));max-height:min(60vh,var(--available-height,60vh));transform-origin:var(--transform-origin);transition:opacity .14s var(--ds-ease-in-out,ease),transform .14s var(--ds-ease-in-out,ease)}',
+  '.ci-panel{width:min(480px,calc(100vw - 16px));max-height:min(60vh,var(--available-height,60vh));animation:ci-panel-in .14s var(--ds-ease-in-out,ease)}',
+  '@keyframes ci-panel-in{from{opacity:0;transform:scale(.96) translateY(4px)}}',
   '.ci-switch-cell{display:inline-grid;place-items:center;flex:none}',
   // Phone layout: near-full width, taller rows (44px is the touch minimum),
   // and a scroll region bounded by the real visible height so the pinned
@@ -60,10 +61,10 @@ export const PANEL_CSS = [
   // label, or interactive wrapper means no bubbling-induced double toggle.
   '.ci-switch-target{position:relative;overflow:visible}',
   '.ci-switch-target::after{content:"";position:absolute;width:44px;height:44px;left:50%;top:50%;transform:translate(-50%,-50%)}',
-  '.ci-tab{height:32px}}',
-  '.ci-panel[data-starting-style],.ci-panel[data-ending-style]{opacity:0;transform:scale(.96) translateY(4px)}',
-  '.ci-collapse{height:var(--collapsible-panel-height);transition:height .14s var(--ds-ease-in-out,ease);overflow:hidden}',
-  '.ci-collapse[data-starting-style],.ci-collapse[data-ending-style]{height:0}',
+  '}',
+  '.ci-collapse{overflow:hidden}',
+  '.ci-collapse[data-open=false]{display:none}',
+  '.ci-collapse>.ci-collapse-inner{min-width:0}',
   '.ci-toolrow{content-visibility:auto;contain-intrinsic-size:auto 30px}',
   '.ci-disclosure-trigger{min-width:0;display:flex;align-items:center;gap:6px;flex:1 1 auto;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}',
   '.ci-disclosure-trigger:disabled,.ci-server-trigger:disabled{cursor:default}',
@@ -86,10 +87,6 @@ export const PANEL_CSS = [
   // button), and the one raised part is the active pill on an opaque layer-1
   // surface with the soft elevation ring (0.1.7 made --dsw-specific-menu
   // translucent, which washed the active pill out).
-  '.ci-tabs{display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
-  '.ci-tab{flex:1;height:24px;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#61666b);font:inherit;font-size:12px;line-height:1;cursor:pointer;font-variant-numeric:tabular-nums;padding:0 4px}',
-  '.ci-tab:hover{color:var(--dsw-alias-label-primary,#0f1115)}',
-  '.ci-tab[data-active]{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#0f1115);box-shadow:var(--dsw-elevation-soft,0 1px 2px rgba(0,0,0,.08))}',
   // The embedded insight panel keeps its readable width; the standalone
   // settings view uses the page frame and queries its own content width.
   '.ci-preset-section{width:100%;min-width:0;max-width:760px;color:var(--dsw-alias-label-primary,#0f1115);display:flex;flex-direction:column;gap:14px;container:ci-preset/inline-size}',
@@ -106,9 +103,7 @@ export const PANEL_CSS = [
   '.ci-preset-toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-start;padding:10px 16px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}',
   '.ci-preset-toolbar>.ci-search{flex:0 1 320px;max-width:100%;min-width:0}',
   '.ci-search{position:relative;flex:1 1 auto;min-width:180px;display:flex;align-items:center;color:var(--dsw-alias-label-tertiary,#81858c)}',
-  '.ci-search>svg{position:absolute;left:12px;pointer-events:none}',
-  '.ci-preset-filter{width:100%;height:36px;box-sizing:border-box;padding:0 34px 0 36px;border:.5px solid var(--dsw-alias-border-l4,rgba(0,0,0,.16));border-radius:var(--dsw-radius-md,12px);background-color:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#0f1115);font:inherit;font-size:13px;font-weight:400;outline:none}',
-  '.ci-preset-filter:focus-visible{border-color:var(--dsw-alias-state-business-primary,#4176e6);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 18%,transparent)}',
+  '.ci-preset-filter{flex:1 1 auto;width:100%;min-width:0;height:36px;box-sizing:border-box}',
   // Badge fill: --dsw-alias-bg-fill-2 was deleted from the theme (already gone
   // in 0.1.6); the host's subtle-fill token is the hover-fill alias, which is
   // also what the SegmentedControl track uses. Theme-aware in dark mode, unlike
@@ -133,20 +128,32 @@ export const PANEL_CSS = [
   '.ci-preset-mode-name{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}',
   '.ci-preset-mode-description{font-size:12px;line-height:16px;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary))}',
   '.ci-settings-subtitle{margin:0 0 6px;color:var(--dsw-alias-label-primary,#0f1115);font-size:14px;line-height:22px}',
-  '.ci-cli-section,.ci-cli-form,.ci-cli-results,.ci-cli-entry{display:flex;flex-direction:column;gap:10px;min-width:0}',
+  '.ci-cli-section,.ci-cli-form,.ci-cli-results,.ci-cli-entry,.ci-cli-provided{display:flex;flex-direction:column;gap:10px;min-width:0}',
   '.ci-cli-workspace{display:grid;gap:16px;align-items:start}',
   '.ci-cli-results{container:ci-cli-results/inline-size}',
   '.ci-cli-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}',
   '.ci-cli-line>.ci-settings-subtitle,.ci-cli-name{flex:1;min-width:0;overflow-wrap:anywhere;margin:0}',
   '.ci-cli-entry,.ci-cli-form{border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:var(--dsw-radius-md,12px);padding:12px}',
+  '.ci-cli-provided{gap:8px;padding:12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform,rgba(38,49,72,.04))}',
+  '.ci-cli-provided-head{display:flex;align-items:center;justify-content:space-between;gap:8px}',
+  '.ci-cli-provided-title{margin:0;color:var(--dsw-alias-label-primary,#0f1115);font-size:13px;line-height:20px;font-weight:600}',
+  '.ci-cli-provided-count{flex:none;min-width:20px;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06));color:var(--dsw-alias-label-secondary,#535963);font-size:11px;line-height:16px;text-align:center;font-variant-numeric:tabular-nums}',
+  '.ci-cli-provider-entry{padding:10px 12px;background:var(--dsw-alias-bg-layer-1,#fff)}',
+  '.ci-cli-provider-tag{flex:none;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-bg-module-platform,rgba(38,49,72,.06));color:var(--dsw-alias-label-secondary,#535963);font-size:11px;line-height:16px}',
+  '.ci-cli-duplicate-tag{background:var(--dsw-alias-state-warn-bg,rgba(245,158,11,.12));color:var(--dsw-alias-state-warn-label,#9a6700)}',
+  '.ci-cli-provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;min-width:0;color:var(--dsw-alias-label-tertiary,#81858c);font-size:12px;line-height:18px}',
+  '.ci-cli-program{font-family:var(--ds-font-family-code,monospace);font-size:12px;color:var(--dsw-alias-label-primary,#0f1115)}',
+  '.ci-cli-package{min-width:0;overflow-wrap:anywhere}',
   '.ci-cli-section p,.ci-cli-usage{margin:0;overflow-wrap:anywhere}',
   '.ci-cli-form>label{display:grid;gap:4px;font-size:13px}',
   '.ci-cli-field,.ci-cli-button{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l4,rgba(0,0,0,.16));background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;border-radius:var(--dsw-radius-sm,8px);font:inherit;font-size:13px;padding:6px 9px}',
   '.ci-cli-field{width:100%;min-width:0;resize:vertical}',
+  '.ci-cli-input{width:100%;min-width:0;height:34px;box-sizing:border-box}',
   '.ci-cli-button{min-height:34px;cursor:pointer}',
   '.ci-cli-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
   '.ci-cli-button:disabled{opacity:.55;cursor:not-allowed}',
   '.ci-cli-button:focus-visible,.ci-cli-field:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px}',
+  '.ci-cli-input:focus-within{border-color:var(--dsw-alias-state-business-primary,#4176e6)}',
   '.ci-cli-usage{white-space:pre-wrap;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#535963);max-height:18em;overflow:auto}',
   // Settings rows speak the composer panel's row language: compact padding,
   // a rounded hover background (`.ci-row-head` supplies both), and NO
@@ -203,11 +210,8 @@ export const PANEL_CSS = [
   '@container ci-cli-results (width>=560px){.ci-cli-list{grid-template-columns:repeat(2,minmax(0,1fr))}}',
   '@container ci-cli-results (width>=900px){.ci-cli-list{grid-template-columns:repeat(3,minmax(0,1fr))}}',
   '@container ci-preset (width<680px){.ci-preset-toolbar>.ci-search{flex:1 1 100%}}',
-  '.ci-category-filter{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;font-size:13px}',
-  '.ci-category-filter button{display:inline-flex;align-items:center;gap:6px;min-height:36px;max-width:100%;padding:4px 10px;border:1px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,#61666b);font:inherit;cursor:pointer}',
-  '.ci-category-filter button:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
-  '.ci-category-filter button[aria-pressed=true]{border-color:var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-alias-bg-module-platform,rgba(38,49,72,.06));color:var(--dsw-alias-label-primary,#0f1115);font-weight:600}',
-  '.ci-category-filter button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}',
+  '.ci-category-filter{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;max-width:100%;font-size:13px}',
+  '.ci-category-pill{height:28px;padding:0 10px;gap:5px;font-size:12px}',
   '.ci-category-count{font-size:11px;color:var(--dsw-alias-label-secondary,#61666b);font-variant-numeric:tabular-nums}',
   // Folder icon on source section headers: invisible until hover.
   '.ci-source-header:hover .ci-folder-icon{opacity:1 !important}',
@@ -229,5 +233,8 @@ export const PANEL_CSS = [
   '.ci-feedback-link:hover{color:var(--dsw-alias-label-primary,#0f1115);text-decoration:underline}',
   '.ci-feedback-link:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px;border-radius:3px}',
   '.ci-feedback-icon{display:inline-grid;place-items:center;flex:none}',
-  '@media (prefers-reduced-motion: reduce){.ci-thumb,.ci-panel,.ci-collapse,.ci-chevron svg,.ci-cap-card-chevron{transition:none !important}}',
+  // The preset picker's popup is owned by the DSH Menu primitive; only the
+  // anchor wrapper needs a local width cap inside the settings toolbar.
+  '.ci-menu-anchor{min-width:0;max-width:100%}',
+  '@media (prefers-reduced-motion: reduce){.ci-panel,.ci-collapse,.ci-chevron svg,.ci-cap-card-chevron{animation:none !important;transition:none !important}}',
 ].join('\n');

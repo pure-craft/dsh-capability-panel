@@ -5,16 +5,14 @@
  * refactor cannot quietly turn one into a silent success.
  */
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { env } from 'node:process';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { apply } from '../../src/index.js';
+import { installConfig } from './host-config.js';
 
 type Handler = (req: unknown, res: unknown) => Promise<void> | void;
 
 function bootHost(overrides: Record<string, unknown> = {}) {
+  const { config: configDocument, ...services } = overrides;
   const routes: { path: string; handler: Handler }[] = [];
   const effects: (() => (() => void) | void)[] = [];
 
@@ -41,7 +39,7 @@ function bootHost(overrides: Record<string, unknown> = {}) {
       get: (name: string) => Promise.resolve({ name, description: 'd', content: 'c' }),
     },
     tools: {
-      schemas: () => [{ name: 'bash', description: 'run a shell command' }],
+      getAll: () => [{ name: 'bash', description: 'run a shell command' }],
       guard: () => () => {},
     },
     on: () => {},
@@ -50,13 +48,14 @@ function bootHost(overrides: Record<string, unknown> = {}) {
     },
   };
 
-  const merged: Record<string, unknown> = { ...base, ...overrides };
+  const merged: Record<string, unknown> = { ...base, ...services };
   const ctx: Record<string, unknown> = Object.fromEntries(
     Object.entries(merged).filter(([, value]) => value !== undefined),
   );
   ctx['get'] = (name: string) => ctx[name];
 
-  apply(ctx as never);
+  if (configDocument === null) apply(ctx as never);
+  else apply(ctx as never, installConfig(ctx, configDocument as Record<string, unknown> | undefined));
   for (const factory of effects) factory();
 
   const route = routes[0];
@@ -258,27 +257,16 @@ describe('request body limits', () => {
 });
 
 describe('the stats endpoint', () => {
-  it('answers with the log path and counts even when no log exists yet', async () => {
-    // The stats log is append-only and shared per DSH_HOME: other tests in
-    // this file (and a real ~/.dsh) may already have written to it, so "no
-    // log exists" needs its own empty home to be a meaningful assertion.
-    const home = mkdtempSync(join(tmpdir(), 'dsh-capability-panel-stats-'));
-    const previous = env['DSH_HOME'];
-    env['DSH_HOME'] = home;
-    try {
-      const route = bootHost();
-      const { status, parsed } = await getJson(route.handler, '/api/capability-panel/stats');
+  it('answers with stored counts and an in-memory notice when no storage domain is present', async () => {
+    const route = bootHost();
+    const { status, parsed } = await getJson(route.handler, '/api/capability-panel/stats');
 
-      expect(status).toBe(200);
-      const payload = parsed as { logFile: string; blocked: Record<string, number>; records: unknown[] };
-      expect(payload.logFile).toMatch(/stats\.jsonl$/);
-      expect(payload.records).toEqual([]);
-      expect(payload.blocked).toEqual({});
-    } finally {
-      if (previous === undefined) delete env['DSH_HOME'];
-      else env['DSH_HOME'] = previous;
-      rmSync(home, { recursive: true, force: true });
-    }
+    expect(status).toBe(200);
+    const payload = parsed as { logFile?: unknown; blocked: Record<string, number>; records: unknown[]; warnings?: string[] };
+    expect(payload).not.toHaveProperty('logFile');
+    expect(payload.records).toEqual([]);
+    expect(payload.blocked).toEqual({});
+    expect(payload.warnings?.some((note) => note.includes('storage domain unavailable'))).toBe(true);
   });
 });
 
@@ -329,7 +317,7 @@ describe('unexpected service shapes are degraded, never guessed', () => {
   it('reports a tools service that throws', async () => {
     const route = bootHost({
       tools: {
-        schemas: () => {
+        getAll: () => {
           throw new Error('registry exploded');
         },
         guard: () => () => {},
@@ -346,7 +334,7 @@ describe('unexpected service shapes are degraded, never guessed', () => {
   it('skips a tool schema whose name is not a string', async () => {
     const route = bootHost({
       tools: {
-        schemas: () => [{ name: 42 }, { name: 'bash', description: 'ok' }],
+        getAll: () => [{ name: 42 }, { name: 'bash', description: 'ok' }],
         guard: () => () => {},
       },
     });
@@ -354,23 +342,6 @@ describe('unexpected service shapes are degraded, never guessed', () => {
 
     const payload = parsed as { systemTools: { name: string }[] };
     expect(payload.systemTools.map((tool) => tool.name)).toEqual(['bash']);
-  });
-});
-
-describe('non-loopback callers', () => {
-  it('are refused before any session data is read', async () => {
-    const route = bootHost();
-    let status = 0;
-    const req = {
-      method: 'GET',
-      url: '/api/capability-panel?session=s1',
-      headers: { host: '127.0.0.1:3080' },
-      socket: { remoteAddress: '203.0.113.9' },
-      on: () => req,
-    };
-    await route.handler(req, { writeHead(code: number) { status = code; }, end() {} });
-
-    expect(status).toBe(403);
   });
 });
 
@@ -415,7 +386,7 @@ describe('server masks expand over the global tool view', () => {
         }),
       },
       skills: { list: () => Promise.resolve([]), get: () => Promise.resolve(undefined) },
-      tools: { schemas: () => schemas, guard: () => () => {} },
+      tools: { getAll: () => schemas, guard: () => () => {} },
       on(event: string, listener: unknown) {
         if (event === 'tools/result') onResult = listener as (execution: unknown, result: unknown) => void;
       },
@@ -424,7 +395,7 @@ describe('server masks expand over the global tool view', () => {
         return (this as unknown as Record<string, unknown>)[name];
       },
     };
-    apply(ctx as never);
+    apply(ctx as never, installConfig(ctx));
     for (const factory of effects) factory();
     const route = routes[0];
     if (route === undefined) throw new Error('route was never registered');
@@ -438,62 +409,6 @@ describe('server masks expand over the global tool view', () => {
     const { parsed } = await getJson(route.handler, '/api/capability-panel/stats');
     const payload = parsed as { blocked: Record<string, number> };
     expect(payload.blocked['mcp__doubao-search__web_search']).toBe(1);
-  });
-});
-
-describe('the stats endpoint reads a real log', () => {
-  it('returns the recorded lines and ignores blank or corrupt ones', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'dsh-capability-panel-stats-'));
-    const previous = env['DSH_HOME'];
-    env['DSH_HOME'] = home;
-    try {
-      mkdirSync(join(home, 'capability-panel'), { recursive: true });
-      writeFileSync(
-        join(home, 'capability-panel', 'stats.jsonl'),
-        [
-          JSON.stringify({ ts: '2025-01-01T00:00:00.000Z', sessionId: 's1', kind: 'blocked-tool', name: 'bash' }),
-          '',
-          '   ',
-          JSON.stringify({ ts: '2025-01-01T00:01:00.000Z', sessionId: 's1', kind: 'blocked-skill', name: 'find' }),
-        ].join('\n'),
-        'utf8',
-      );
-
-      const route = bootHost();
-      const { status, parsed } = await getJson(route.handler, '/api/capability-panel/stats');
-
-      expect(status).toBe(200);
-      const payload = parsed as { records: { name: string }[] };
-      expect(payload.records.map((record) => record.name)).toEqual(['bash', 'find']);
-    } finally {
-      if (previous === undefined) delete env['DSH_HOME'];
-      else env['DSH_HOME'] = previous;
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-
-  it('answers rather than failing when the log holds a corrupt line', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'dsh-capability-panel-stats-'));
-    const previous = env['DSH_HOME'];
-    env['DSH_HOME'] = home;
-    try {
-      mkdirSync(join(home, 'capability-panel'), { recursive: true });
-      writeFileSync(join(home, 'capability-panel', 'stats.jsonl'), '{not json\n', 'utf8');
-
-      const route = bootHost();
-      const { status, parsed } = await getJson(route.handler, '/api/capability-panel/stats');
-
-      // A truncated tail is normal for an append-only log; the endpoint must
-      // still answer instead of turning a diagnostic into an outage.
-      expect(status).toBe(200);
-      const payload = parsed as { records: unknown[]; warnings?: string[] };
-      expect(payload.records).toEqual([]);
-      expect(payload.warnings?.[0]).toMatch(/line 1 skipped/);
-    } finally {
-      if (previous === undefined) delete env['DSH_HOME'];
-      else env['DSH_HOME'] = previous;
-      rmSync(home, { recursive: true, force: true });
-    }
   });
 });
 
@@ -587,7 +502,7 @@ describe('toggle persistence', () => {
     // bootHost has no settings service: the mask lands in memory, the record
     // fails, and the payload must SAY so — silently unpersisted switches would
     // vanish on restart while looking stored.
-    const route = bootHost();
+    const route = bootHost({ config: null });
     const { status, body } = await postRaw(
       route.handler,
       JSON.stringify({ kind: 'system-tool', name: 'bash', enabled: false }),
@@ -604,7 +519,7 @@ describe('tool descriptions', () => {
   it('omits an empty description rather than shipping a blank field', async () => {
     const route = bootHost({
       tools: {
-        schemas: () => [
+        getAll: () => [
           { name: 'bash', description: '' },
           { name: 'read', description: 'read a file' },
         ],
@@ -638,7 +553,7 @@ describe('boundary shape variants', () => {
   it('reports a tools service that throws a non-Error', async () => {
     const route = bootHost({
       tools: {
-        schemas: () => {
+        getAll: () => {
           throw 'registry exploded';
         },
         guard: () => () => {},
@@ -654,7 +569,7 @@ describe('boundary shape variants', () => {
   it('carries degraded notes on the no-session payload too', async () => {
     const route = bootHost({
       tools: {
-        schemas: () => {
+        getAll: () => {
           throw new Error('registry exploded');
         },
         guard: () => () => {},
@@ -707,28 +622,11 @@ describe('boundary shape variants', () => {
   });
 });
 
-describe('stats file location', () => {
-  it('falls back to ~/.dsh when DSH_HOME is unset', async () => {
-    const previous = env['DSH_HOME'];
-    delete env['DSH_HOME'];
-    try {
-      const route = bootHost();
-      const { parsed } = await getJson(route.handler, '/api/capability-panel/stats');
-
-      // Not `~/capability-panel`: a normal install does not export DSH_HOME into
-      // the server process, so this fallback is the common path, not an edge.
-      expect((parsed as { logFile: string }).logFile).toBe(join(homedir(), '.dsh', 'capability-panel', 'stats.jsonl'));
-    } finally {
-      if (previous !== undefined) env['DSH_HOME'] = previous;
-    }
-  });
-});
-
 describe('MCP tool descriptions', () => {
   it('omits the field for a tool whose description is empty', async () => {
     const route = bootHost({
       tools: {
-        schemas: () => [
+        getAll: () => [
           { name: 'mcp__doubao-search__web_search', description: '' },
           { name: 'mcp__doubao-search__image_search', description: 'search images' },
         ],

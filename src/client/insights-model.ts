@@ -1,44 +1,224 @@
 import type { InspectorPayload } from '../contract.js';
-import type { InsightsPayload } from '../insights-contract.js';
+import type { InsightCategory, InsightMode, InsightModeTotals, InsightUsage, InsightsPayload, InsightsRange } from '../insights-contract.js';
+import { DEFAULT_INSIGHTS_RANGE, INSIGHT_CATEGORIES, insightsModeKey } from '../insights-contract.js';
+import { en, zh } from './locale.js';
+import { presetDisplay } from './preset-display.js';
+import { insightsText } from './insights-locale.js';
+
+export const ALL_MODES = '__all__';
+export type InsightCategoryFilter = 'all' | InsightCategory;
+export type InsightOrder = 'most' | 'unused';
+
+export interface InsightControl {
+  readonly kind: 'skill' | 'mcp-tool' | 'system-tool';
+  readonly enabled: boolean;
+  readonly reserved: boolean;
+}
 
 export interface InsightRow {
   readonly name: string;
   readonly label: string;
+  readonly category: InsightCategory;
   readonly count: number | null;
-  readonly control?: { readonly kind: 'skill' | 'mcp-tool' | 'system-tool'; readonly enabled: boolean; readonly reserved: boolean };
+  readonly removed: boolean;
+  readonly lastUsed: number | null;
+  readonly control?: InsightControl;
+}
+
+export interface InsightTrendPoint {
+  readonly day: number;
+  readonly values: Record<InsightCategory, number>;
+  readonly total: number;
+}
+
+export function insightModeTotal(totals: InsightModeTotals): number {
+  return INSIGHT_CATEGORIES.reduce((sum, category) => sum + totals[category], 0);
+}
+
+/**
+ * The preset roster reports built-in presets without a display name, so the
+ * statistics API falls back to their id (`standard`, `cordis`, ...). Resolve
+ * those ids through the same localized labels the preset picker uses; keep
+ * custom preset names verbatim.
+ */
+export function insightModeLabel(locale: string, mode: Pick<InsightMode, 'presetId' | 'label'>): string {
+  if (mode.presetId === null) return insightsText(locale, 'unlabeledMode');
+  const raw = mode.label === '' ? mode.presetId : mode.label;
+  if (raw !== mode.presetId) return raw;
+  const dictionary = locale.toLowerCase().startsWith('zh') ? zh : en;
+  return presetDisplay({ id: mode.presetId, name: raw, unnamed: true }, key => dictionary[key]!).name;
+}
+
+export function resolveModeKey(payload: InsightsPayload, requested: string): string {
+  if (requested === ALL_MODES) return ALL_MODES;
+  return payload.modes.some(mode => insightsModeKey(mode.presetId) === requested) ? requested : ALL_MODES;
+}
+
+function controlFor(inventory: InspectorPayload | null, category: InsightCategory, name: string): InsightControl | undefined {
+  if (inventory === null) return undefined;
+  if (category === 'skills') {
+    const skill = inventory.skills.find(item => item.name === name);
+    return skill === undefined ? undefined : { kind: 'skill', enabled: skill.enabled, reserved: false };
+  }
+  if (category === 'tools') {
+    const tool = inventory.systemTools.find(item => item.name === name);
+    return tool === undefined ? undefined : { kind: 'system-tool', enabled: tool.enabled, reserved: tool.reserved === true };
+  }
+  if (category === 'mcp') {
+    for (const server of inventory.mcp) {
+      const tool = server.tools.find(item => item.name === name);
+      if (tool !== undefined) return { kind: 'mcp-tool', enabled: server.enabled && tool.enabled, reserved: tool.reserved === true };
+    }
+  }
+  return undefined;
+}
+
+function sortRows(rows: InsightRow[], order: InsightOrder): InsightRow[] {
+  return [...rows].sort((a, b) => {
+    // Unknowns are not unused: keep them after measured entries in both orders.
+    if (a.count === null) return b.count === null ? a.name.localeCompare(b.name) || a.category.localeCompare(b.category) : 1;
+    if (b.count === null) return -1;
+    const byCount = order === 'unused' ? a.count - b.count : b.count - a.count;
+    return byCount || a.name.localeCompare(b.name) || a.category.localeCompare(b.category);
+  });
+}
+
+interface MergedUsage { name: string; category: InsightCategory; count: number; lastUsed: number | null; removed: boolean }
+
+function mergeUsage(target: Map<string, MergedUsage>, category: InsightCategory, usage: InsightUsage): void {
+  const key = category + ':' + usage.name;
+  const old = target.get(key);
+  if (old === undefined) {
+    target.set(key, { name: usage.name, category, count: usage.count, lastUsed: usage.lastUsed, removed: usage.removed });
+    return;
+  }
+  target.set(key, {
+    ...old, count: old.count + usage.count,
+    lastUsed: old.lastUsed === null ? usage.lastUsed : usage.lastUsed === null ? old.lastUsed : Math.max(old.lastUsed, usage.lastUsed),
+    removed: old.removed && usage.removed,
+  });
+}
+
+function rowWithControl(entry: MergedUsage, count: number | null, inventory: InspectorPayload | null): InsightRow {
+  const control = controlFor(inventory, entry.category, entry.name);
+  return { name: entry.name, label: entry.name, category: entry.category, count,
+    removed: entry.removed, lastUsed: entry.lastUsed, ...(control === undefined ? {} : { control }) };
 }
 
 /** Usage is read-only. Controls always come from the current session inventory. */
-export function insightRows(payload: InsightsPayload, inventory: InspectorPayload | null, category: 'tools' | 'skills', order: 'unused' | 'most'): InsightRow[] {
-  const rows = new Map<string, InsightRow>();
-  const missingCount = payload.coverage.complete && !payload.coverage.unknown ? 0 : null;
-  if (inventory !== null) {
-    if (category === 'skills') {
-      for (const skill of inventory.skills) rows.set(skill.name, { name: skill.name, label: skill.name, count: missingCount, control: { kind: 'skill', enabled: skill.enabled, reserved: false } });
-    } else {
-      for (const tool of inventory.systemTools) rows.set(tool.name, { name: tool.name, label: tool.label, count: missingCount, control: { kind: 'system-tool', enabled: tool.enabled, reserved: tool.reserved === true } });
-      for (const server of inventory.mcp) for (const tool of server.tools) rows.set(tool.name, { name: tool.name, label: tool.label, count: missingCount, control: { kind: 'mcp-tool', enabled: server.enabled && tool.enabled, reserved: tool.reserved === true } });
+export function insightRows(payload: InsightsPayload, inventory: InspectorPayload | null,
+  category: InsightCategoryFilter = 'all', modeKey: string = ALL_MODES, order: InsightOrder = 'most'): InsightRow[] {
+  const categories: readonly InsightCategory[] = category === 'all' ? INSIGHT_CATEGORIES : [category];
+  const zero = payload.coverage.complete && !payload.coverage.unknown ? 0 : null;
+  const usage = new Map<string, MergedUsage>();
+  const rows: InsightRow[] = [];
+
+  if (modeKey === ALL_MODES) {
+    for (const mode of payload.modes) {
+      for (const item of categories) {
+        for (const entry of mode.usage[item]) mergeUsage(usage, item, entry);
+      }
+      if (mode.inventory === null) continue;
+      for (const item of categories) {
+        const names = mode.inventory[item];
+        if (names === null) continue;
+        for (const name of names) {
+          const key = item + ':' + name;
+          if (usage.has(key)) continue;
+          usage.set(key, { name, category: item, count: 0, lastUsed: null, removed: false });
+        }
+      }
+    }
+    for (const entry of usage.values()) {
+      // A union inventory keeps capabilities still present in any mode alive;
+      // a historical row is removed only when every mode that saw it says so.
+      const used = payload.modes.some(mode => mode.usage[entry.category].some(item => item.name === entry.name));
+      rows.push(rowWithControl(entry, used ? entry.count : zero, inventory));
+    }
+  } else {
+    const mode = payload.modes.find(item => insightsModeKey(item.presetId) === modeKey);
+    if (mode !== undefined) {
+      for (const item of categories) {
+        for (const entry of mode.usage[item]) mergeUsage(usage, item, entry);
+      }
+      if (mode.inventory !== null) {
+        for (const item of categories) {
+          const names = mode.inventory[item];
+          if (names === null) continue;
+          for (const name of names) {
+            const key = item + ':' + name;
+            if (usage.has(key)) continue;
+            usage.set(key, { name, category: item, count: 0, lastUsed: null, removed: false });
+          }
+        }
+      }
+      for (const entry of usage.values()) {
+        const observed = mode.usage[entry.category].some(item => item.name === entry.name);
+        rows.push(rowWithControl(entry, observed ? entry.count : zero, inventory));
+      }
     }
   }
-  for (const usage of payload[category]) {
-    const row = rows.get(usage.name);
-    rows.set(usage.name, row === undefined ? { name: usage.name, label: usage.name, count: usage.count } : { ...row, count: usage.count });
-  }
-  return [...rows.values()].sort((a, b) => {
-    // Unknowns are not unused: keep them after measured entries in both orders.
-    if (a.count === null) return b.count === null ? a.name.localeCompare(b.name) : 1;
-    if (b.count === null) return -1;
-    return (order === 'unused' ? a.count - b.count : b.count - a.count) || a.name.localeCompare(b.name);
-  });
+  return sortRows(rows, order);
 }
 
 export function insightBarPercent(count: number | null, maximum: number): number {
   return count === null || maximum <= 0 ? 0 : Math.min(100, Math.max(0, count / maximum * 100));
 }
 
-export function insightsUrl(sessionId: string | undefined, scope: 'workspace' | 'global', preset: string): string {
+export function filterInsightRows(rows: InsightRow[], query: string): InsightRow[] {
+  const needle = query.trim().toLowerCase();
+  return needle === '' ? rows : rows.filter(({ name, label, category }) => name.toLowerCase().includes(needle)
+    || label.toLowerCase().includes(needle) || category.includes(needle));
+}
+
+export function insightTrend(payload: InsightsPayload, modeKey: string = ALL_MODES, category: InsightCategoryFilter = 'all'):
+{ points: InsightTrendPoint[]; max: number; categories: readonly InsightCategory[] } {
+  const categories: readonly InsightCategory[] = category === 'all' ? INSIGHT_CATEGORIES : [category];
+  const points = payload.days.map(day => {
+    const values: Record<InsightCategory, number> = { skills: 0, mcp: 0, tools: 0, cli: 0 };
+    const sources = modeKey === ALL_MODES
+      ? Object.values(day.modes)
+      : [day.modes[modeKey]].filter((value): value is InsightModeTotals => value !== undefined);
+    for (const source of sources) {
+      for (const item of categories) values[item] += source[item];
+    }
+    const total = categories.reduce((sum, item) => sum + values[item], 0);
+    return { day: day.day, values, total };
+  });
+  return { points, categories, max: points.reduce((maximum, point) => Math.max(maximum, point.total), 0) };
+}
+
+export interface InsightSummary {
+  readonly calls: number;
+  readonly used: number;
+  readonly removed: number;
+  readonly modes: number;
+  readonly sessions: number;
+}
+
+export function insightSummary(payload: InsightsPayload, modeKey: string = ALL_MODES): InsightSummary {
+  const modes = modeKey === ALL_MODES ? payload.modes : payload.modes.filter(mode => insightsModeKey(mode.presetId) === modeKey);
+  const used = new Set<string>();
+  const removed = new Set<string>();
+  let calls = 0;
+  let sessions = 0;
+  for (const mode of modes) {
+    calls += insightModeTotal(mode.totals);
+    sessions += mode.sessions;
+    for (const category of INSIGHT_CATEGORIES) {
+      for (const entry of mode.usage[category]) {
+        const key = category + ':' + entry.name;
+        if (entry.count > 0) used.add(key);
+        if (entry.removed) removed.add(key);
+      }
+    }
+  }
+  return { calls, used: used.size, removed: removed.size, modes: modes.length, sessions };
+}
+
+export function insightsUrl(sessionId: string | undefined, scope: 'workspace' | 'global', range: InsightsRange = DEFAULT_INSIGHTS_RANGE): string {
   const params = new URLSearchParams({ scope });
   if (sessionId !== undefined) params.set('session', sessionId);
-  if (preset !== '') params.set('preset', preset);
+  if (range !== DEFAULT_INSIGHTS_RANGE) params.set('range', range);
   return `/api/capability-panel/insights?${params.toString()}`;
 }

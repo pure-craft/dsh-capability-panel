@@ -49,7 +49,6 @@ async function presetSkillRows(
   scope: unknown,
   disabled: ReadonlySet<string>,
   cwd: string,
-  presetDirs: readonly { key: string; path: string }[] = [],
 ): Promise<PresetSkillRow[]> {
   const seen = new Map<string, PresetSkillRow>();
   const add = (summaries: readonly { name?: unknown; description?: unknown; source?: unknown; provider?: unknown; resourceBase?: unknown }[], project: boolean): void => {
@@ -57,26 +56,16 @@ async function presetSkillRows(
       if (typeof summary.name !== 'string' || summary.name === '' || seen.has(summary.name)) continue;
       const description = typeof summary.description === 'string' ? summary.description : undefined;
       const source = typeof summary.source === 'string' ? summary.source : undefined;
-      const provider = typeof summary.provider === 'string' ? summary.provider : undefined;
       const base = summary.resourceBase;
       const rawPath = base !== null && typeof base === 'object' && (base as { kind?: unknown }).kind === 'directory'
         ? (base as { path?: unknown }).path
         : undefined;
       const rawRoot = typeof rawPath === 'string' && rawPath !== '' ? parentDir(rawPath) : '';
       const path = rawRoot === '' ? undefined : displayPath(rawRoot, cwd);
-      // A custom dir that lives inside a preset's own directory is that
-      // preset's bundled skills — the settings page groups them under the
-      // preset's name, exactly like the session panel.
-      const owner = source === 'custom' && provider === 'filesystem' && rawRoot !== ''
-        ? presetDirs.find((p) => rawRoot === p.path || rawRoot.startsWith(`${p.path}/`))
-        : undefined;
       // Preset settings aggregate every Skill visible in the mounted scope.
       // Keep distinct filesystem roots separate even when their runtime source
-      // is the same (notably packaged plugin skills versus Host Office skills).
-      const group = owner === undefined && rawRoot !== '' ? `path:${rawRoot}` : undefined;
-      // Older Clients group only by `source`. Give directory-backed rows the
-      // same stable synthetic key so they also separate distinct roots; newer
-      // Clients use the explicit `group` field and render the same result.
+      // is the same.
+      const group = rawRoot !== '' ? `path:${rawRoot}` : undefined;
       const displaySource = group ?? source;
       seen.set(summary.name, {
         name: summary.name,
@@ -85,7 +74,7 @@ async function presetSkillRows(
         ...(project ? { project: true } : {}),
         ...(displaySource === undefined ? {} : { source: displaySource }),
         ...(path === undefined ? {} : { path }),
-        ...(owner !== undefined ? { group: `preset:${owner.key}` } : group === undefined ? {} : { group }),
+        ...(group === undefined ? {} : { group }),
       });
     }
   };
@@ -97,34 +86,22 @@ async function presetSkillRows(
 }
 
 /**
- * Read one preset's tool/skill roster through its standing scope, on whichever
- * API the live host offers.
- *
- * dsh ≤ 0.1.6 exposed `standingKeyFor(id)` — a bare key, no lease. The 0.1.7
- * registry split replaced it with `acquireScope(id)`, which retains the
- * generation and hands back `{ key }` plus async disposal; the lease MUST be
- * released or the mount is pinned against collection forever. Probing at call
- * time (not composition time) keeps one build working across both shapes, and
- * a service offering neither surfaces as the caller's existing 503/degraded
- * channel rather than a TypeError.
+ * Read one preset's tool/skill roster through its revision lease. The lease
+ * retains the generation; it MUST be released or the mount is pinned against
+ * collection forever.
  */
 async function withPresetScope<T>(
   agentPresets: AgentPresetsService,
   presetId: string,
   read: (scope: unknown) => T | Promise<T>,
 ): Promise<T> {
-  if (agentPresets.acquireScope !== undefined) {
-    const lease = await agentPresets.acquireScope(presetId);
-    try {
-      return await read(lease.key);
-    } finally {
-      await lease[Symbol.asyncDispose]();
-    }
+  if (agentPresets.acquireScope === undefined) throw new Error('host does not expose preset scopes');
+  const lease = await agentPresets.acquireScope(presetId);
+  try {
+    return await read(lease.key);
+  } finally {
+    await lease[Symbol.asyncDispose]();
   }
-  if (agentPresets.standingKeyFor !== undefined) {
-    return await read(await agentPresets.standingKeyFor(presetId));
-  }
-  throw new Error('host exposes neither acquireScope nor standingKeyFor');
 }
 
 async function presetAndTools(
@@ -176,9 +153,6 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
     // the only project root it can honestly report against.
     const cwd = process.cwd();
     const presets = await agentPresets.list();
-    const presetDirs = presets
-      .filter((p) => typeof p.path === 'string' && p.path !== '')
-      .map((p) => ({ key: p.name ?? p.id, path: p.path as string }));
     // Global tool names tell a host-composition MCP server from a
     // preset-scoped one, the same test the session payload uses.
     const configuredServers = readConfiguredMcpServers(ctx);
@@ -197,7 +171,7 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
             entries = toolSummaries(tools, scope);
             if (skills !== undefined) {
               const disabledSkills = new Set(stored.presetSkills[preset.id] ?? []);
-              skillRows = await presetSkillRows(skills, scope, disabledSkills, cwd, presetDirs);
+              skillRows = await presetSkillRows(skills, scope, disabledSkills, cwd);
             }
           });
         } catch (error) {
@@ -228,7 +202,7 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
       const mcp: PresetMcpServer[] = groupMcpTools(entries.map((entry) => entry.name)).map((group) => {
         const tools = group.tools.map((tool) => row(`mcp__${group.server}__${tool}`, tool));
         const allGlobal = group.tools.every((tool) => globalNames.has(`mcp__${group.server}__${tool}`));
-        const rawPath = allGlobal ? dshHome() : preset.path;
+        const rawPath = allGlobal ? dshHome() : undefined;
         return {
           server: group.server,
           tools,
@@ -270,9 +244,6 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
         id: preset.id,
         name: preset.name ?? preset.id,
         ...(preset.name === undefined ? { unnamed: true } : {}),
-        // dsh ≤ 0.1.6 rows carry trust; the 0.1.7 roster dropped it. Forward
-        // it when present, omit (never invent) when the host no longer says.
-        ...(preset.trust === undefined ? {} : { trust: preset.trust }),
         ...(preset.description === undefined ? {} : { description: preset.description }),
         ...(preset.broken !== undefined
           ? { broken: preset.broken }
@@ -284,7 +255,8 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
         systemTools,
       };
     }));
-    return { presets: entries, writable: ctx.get('settings', false)?.writable === true };
+    const writable = ctx.get('configEditor', false) !== undefined && ctx.fiber?.entry !== undefined;
+    return { presets: entries, writable };
   };
 
   // Every write is read-modify-write over the whole namespace, serialized

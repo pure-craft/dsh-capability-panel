@@ -32,34 +32,16 @@ describe('ToolkitSettingsSchema', () => {
 });
 
 describe('normalizeToolkitSettings', () => {
-  it('unwraps valid CLI registry and omits invalid saved values', () => {
+  it('keeps a valid CLI registry and omits invalid saved values', () => {
     const cli = { revision: 'rev', entries: [{ id: 'one', name: 'Example', usage: 'Usage', presetIds: [] }] };
-    expect(normalizeToolkitSettings(ToolkitSettingsSchema({ cli })).cli).toEqual(cli);
+    expect(normalizeToolkitSettings({ cli }).cli).toEqual(cli);
     expect(normalizeToolkitSettings({ cli: { ...cli, entries: [...cli.entries, ...cli.entries] } }).cli).toBeUndefined();
+    expect(normalizeToolkitSettings({ cli: { revision: '0', entries: [] } }).cli).toBeUndefined();
   });
-  it('unwraps volatile fields from the actual Config schema without dropping plain map keys', () => {
-    const raw = { insightsEntry: false, presets: { get: ['read'] }, presetSkills: { alpha: ['example'] }, sessions: {} };
-    expect(normalizeToolkitSettings(ToolkitSettingsSchema(raw))).toEqual(raw);
+  it('keeps plain map keys and the insights entry flag', () => {
+    const raw = { insightsEntry: false, presets: { alpha: ['read'] }, presetSkills: { alpha: ['example'] }, sessions: {} };
     expect(normalizeToolkitSettings(raw)).toEqual(raw);
   });
-  // `describe()` projects only fields that exist in the stored value; a section
-  // written before a key existed, or absent entirely, must still read as the
-  // three empty maps the schema's defaults promise.
-  it('unwraps live Config references before passing fields to settings.replace', () => {
-    const session = { skills: {}, mcpServers: {}, mcpTools: {}, systemTools: { bash: false } };
-    expect(normalizeToolkitSettings({
-      presets: { get: () => ({ alpha: ['bash'] }) },
-      presetSkills: { get: () => ({ alpha: ['search'] }) },
-      sessions: { get: () => ({ s1: session }) },
-      insightsEntry: { get: () => false },
-    })).toEqual({
-      presets: { alpha: ['bash'] },
-      presetSkills: { alpha: ['search'] },
-      sessions: { s1: session },
-      insightsEntry: false,
-    });
-  });
-
   it('fills every absent map so readers never guard', () => {
     expect(normalizeToolkitSettings({ insightsEntry: false }).insightsEntry).toBe(false);
     expect(normalizeToolkitSettings({ insightsEntry: 'invalid' }).insightsEntry).toBeUndefined();

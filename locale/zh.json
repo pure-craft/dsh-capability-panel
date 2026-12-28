@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "能力面板",
+    "description": "按会话管理与洞察技能、MCP 工具和系统工具的启用状态，并支持展示与登记本地 CLI 连接器。",
+    "detail": "docs/DETAIL.md"
+  }
+}

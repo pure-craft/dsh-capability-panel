@@ -3,7 +3,7 @@
 # any side, bring the others along and re-record with:
 #   git hash-object README.md README.en.md README.ja.md README.ko.md
 # Primary README.md is Chinese; English lives in README.en.md.
-README.md: e9b5a54e742c3604ebf342f1c856e403cc471f2c
-README.en.md: ee123983f90af1ac5a9f150114553eff3a5c2688
-README.ja.md: 6dbdb86c4b792769ae6326f8f68d9eb3d5fda45a
-README.ko.md: d7650d813dd63cd9e5cba86b87cfc9fa861eafc8
+README.md: 981b3403a993323f6308705c0790141e24bccdb3
+README.en.md: b5cf7ce5c1dfc38fb620e31c4bef5c02c1b0c09b
+README.ja.md: 0e3cafde346c51d55a1685d965357d66b546adae
+README.ko.md: 82d9c9fa5127e2832f8545090b2c51336b8d553c
