@@ -1,18 +1,20 @@
 # Capability Panel
 
-Capability Panel adds a side panel for inspecting and toggling the capabilities available to a session:
+Capability Panel is a DSH 0.4 web plugin with three surfaces:
 
-- **Skills**: view loaded skills and disable or re-enable them per session.
-- **MCP**: inspect configured MCP servers and their tools; restart a declared server or toggle individual tools.
-- **System tools**: inspect the tools exposed to the session and toggle them without restarting the agent.
-- **Presets**: manage preset-level tool and skill defaults, and inspect each preset's current roster.
-- **CLI**: view CLI connectors registered through DSH's `connectorAccounts`/`cliAccounts`, including third-party connectors, and register local CLI channels for prompts.
-- **Insights**: show aggregated tool-call counts per preset/scene and session-based usage summaries.
+- **Session capability panel**: inspect the live session's skills, MCP servers, and system tools with their true in-context load states (`loaded`, `truncated`, `evicted`, `not loaded`), preview skill instructions in the host right sidebar, filter the list, and toggle skills, tools, or whole MCP servers per session. Session switches persist under the session id and are restored after a restart. `run_code` is a reserved Code Mode transport and cannot be disabled.
+- **Preset configuration (`Configuration`)**: manage per-preset defaults for Skills, MCP, and Tools, and enable CLI usage notes per preset. New or restored sessions inherit the defaults, while session switches take precedence when restoring an existing session. The CLI tab registers a command name and usage notes, enables them per preset, and injects enabled entries into that preset's agent system prompt through `systemPrompt.context`. The notes are reference data only: the plugin does not install or execute commands or grant permissions. CLI connectors registered through DSH's `connectorAccounts`/`cliAccounts` mechanism, including third-party connectors, are listed read-only; known official connectors receive command-name enrichment.
+- **Usage statistics (`Tool insights`)**: aggregate calls from session event streams into mode/scene KPIs, a mode × category heat matrix, a daily stacked trend, and a Visx horizontal capability ranking with a full detail list. Scope can be the current workspace or global; time ranges cover last 7 days, last 30 days, or all time in UTC calendar days. Capability categories are Tools, MCP, Skills, and CLI. Tools include ordinary shell commands; CLI counts only registered CLIs, and commands such as `git` or `pnpm` stay under Tools. Incomplete historical coverage is reported as insufficient data, never as "unused". Opening the page never scans all history: **Index** lets the user choose the latest 20 sessions, latest 100 sessions, or all history; each batch reads at most 2000 events and visits at most 20 sessions. Insight switches reuse session capability switches and only affect the current session; nothing is disabled automatically.
+
+## Boundaries
+
+- DSH `tools.restrict()` removes inherited tools from the model-visible schema but cannot remove agent-owned tool definitions. The plugin guards execution and adds a system-prompt notice for disabled capabilities, but cannot promise schema removal for agent-owned tools.
+- All UI controls use the DSH-exported UI package (`@deepseek-ai/dsh-client-ui-primitives/client`); charts use Visx. No Base UI or host-internal store package is used, and there are no monkey patches.
+- The plugin does not rewrite conversation history. All switches and notices are overlaid at prompt-assembly time.
 
 ## Data and storage
 
-- Plugin configuration is stored in DSH's profile Config entry (`Config` schema): CLI registrations, preset tool/skill defaults, per-session overrides, and the insights-entry visibility flag.
-- Tool usage statistics are stored in the `capability_panel_stats` DSH storage domain; a legacy `$DSH_HOME/capability-panel/stats.jsonl` file is imported once and renamed to `stats.jsonl.migrated`.
-- Aggregated insights checkpoints are stored in the `capability_panel_insights` DSH storage domain.
-- The plugin reads session event logs (when the host exposes `sessionQuery`/`sessionPersistence`) to aggregate tool-call statistics, and reads tool command names from the same session event stream. It does not send session content anywhere.
-- All HTTP endpoints live under `/api/capability-panel` and are protected by DSH's own web server authentication; no additional loopback-only guard is applied.
+- Plugin configuration lives in the profile Config entry (`Config` schema): CLI registrations, preset tool/skill defaults, and per-session overrides. Session switches are stored under `sessions.<sessionId>` and capped at 200 sessions (oldest evicted first).
+- Blocked-attempt statistics live in the host `storageDomain` as `capability_panel_stats`. A legacy `$DSH_HOME/capability-panel/stats.jsonl` file is imported once and renamed to `stats.jsonl.migrated`.
+- Aggregated insight checkpoints live in the host `storageDomain` as `capability_panel_insights`, one record per session. The plugin reads bounded session event logs through the host's `sessionQuery`/`sessionPersistence` seams to aggregate calls, skill loads, and CLI command matches; it sends no session content anywhere.
+- All HTTP endpoints live under `/api/capability-panel`, are protected by DSH's own web server authentication, and return `cache-control: no-store`; the plugin applies no separate peer-address check.

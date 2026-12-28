@@ -327,6 +327,55 @@ describe('insights controller', () => {
     expect(f.close).toHaveBeenCalledTimes(2);
   });
 
+  it('caps sessions per backfill request so the UI can choose a smaller range', async () => {
+    const f = fixture(0);
+    const headers = [0, 1, 2].map(index => ({ id: `s${index}`, cwd: '/work', agentPreset: 'base' }));
+    const eventsById = new Map(headers.map((header, index) => [header.id, [
+      { type: 'tool/call', seq: 0, time: index, data: { name: 'read', callId: `c${index}` } },
+    ]]));
+    f.services['sessionQuery'] = { listSessions: vi.fn(() => Promise.resolve(headers.map(header => ({ header })))) };
+    const open = vi.fn((id: string) => {
+      const header = headers.find(item => item.id === id)!;
+      const events = eventsById.get(id)!;
+      return Promise.resolve({
+        header, inheritedEventCount: 0,
+        read: vi.fn((offset: number, length: number) => Promise.resolve({ events: events.slice(offset, offset + length) })),
+        close: vi.fn(async () => {}),
+      });
+    });
+    f.services['sessionPersistence'] = {
+      stat: vi.fn(() => Promise.resolve({ revision: 'r' })),
+      open,
+    };
+    const controller = createInsightsController(f.ctx);
+    expect(await controller.backfill({ ...query, limit: 2 })).toMatchObject({
+      processedSessions: 2, remainingSessions: 1, skippedSessions: 0,
+    });
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(await controller.backfill(query)).toMatchObject({ processedSessions: 1, remainingSessions: 0 });
+    expect(open).toHaveBeenCalledTimes(3);
+
+    const many = fixture(0);
+    const manyHeaders = Array.from({ length: 22 }, (_, index) => ({ id: `m${index}`, cwd: '/work', agentPreset: 'base' }));
+    many.services['sessionQuery'] = { listSessions: vi.fn(() => Promise.resolve(manyHeaders.map(header => ({ header })))) };
+    many.services['sessionPersistence'] = {
+      stat: vi.fn(() => Promise.resolve({ revision: 'r' })),
+      open: vi.fn((id: string) => {
+        const header = manyHeaders.find(item => item.id === id)!;
+        const events = [{ type: 'tool/call', seq: 0, time: 1, data: { name: 'read' } }];
+        return Promise.resolve({
+          header, inheritedEventCount: 0,
+          read: vi.fn((offset: number, length: number) => Promise.resolve({ events: events.slice(offset, offset + length) })),
+          close: vi.fn(async () => {}),
+        });
+      }),
+    };
+    const manyController = createInsightsController(many.ctx);
+    expect(await manyController.backfill({ ...query, limit: 100 })).toMatchObject({
+      processedSessions: 20, remainingSessions: 2,
+    });
+  });
+
   it('reads live projections and filters preset usage', async () => {
     const f = fixture();
     const state = initInsights(f.header, 0);
@@ -554,7 +603,7 @@ describe('insights controller', () => {
       "cd /repo && lark-cli docs get",
       "node <<'NODE'\nconst x = 1\nNODE",
       'lark-cli a; lark-cli b',
-      'flash-kit i18n',
+      'cli-beta i18n',
     ];
     const events: InsightsEvent[] = [
       { type: 'tool/call', seq: 0, time: today, data: { name: 'read' } },
@@ -577,13 +626,13 @@ describe('insights controller', () => {
         { name: 'all-cli' },
         { name: 'other-cli', presetIds: ['other'] },
       ])),
-      workspace: vi.fn((cwd: string | null | undefined) => Promise.resolve(cwd === '/work' ? [{ name: 'flash-kit', presetIds: ['base'] }] : [])),
+      workspace: vi.fn((cwd: string | null | undefined) => Promise.resolve(cwd === '/work' ? [{ name: 'cli-beta', presetIds: ['base'] }] : [])),
     };
     const payload = await createInsightsController(f.ctx, () => today + 100, { list: () => Promise.resolve(catalog) }, cliSource).read({ ...query, range: 'all' });
     const base = modeOf(payload, 'base');
     expect(base).toMatchObject({ totals: { skills: 0, mcp: 0, tools: 3, cli: 3 } });
     expect(usageOf(payload, 'base', 'cli', 'lark-cli')).toMatchObject({ count: 2, removed: false });
-    expect(usageOf(payload, 'base', 'cli', 'flash-kit')).toMatchObject({ count: 1, removed: false });
+    expect(usageOf(payload, 'base', 'cli', 'cli-beta')).toMatchObject({ count: 1, removed: false });
     expect(usageOf(payload, 'base', 'cli', 'git')).toBeUndefined();
     expect(usageOf(payload, 'base', 'cli', 'pnpm')).toBeUndefined();
     expect(usageOf(payload, 'base', 'cli', 'node')).toBeUndefined();
@@ -609,7 +658,7 @@ describe('insights controller', () => {
     const failingGlobal = { global: () => Promise.reject(new Error('global down')), workspace };
     const failed = await createInsightsController(f.ctx, () => 100, undefined, failingGlobal).read({ ...query, range: 'all' });
     expect(failed.warnings).toContain('CLI registry: Error: global down');
-    expect(failed.warnings.filter(item => item === 'CLI registry for /work: Error: workspace down')).toHaveLength(1);
+    expect(failed.warnings.filter(item => item === 'CLI registry for workspace: Error: workspace down')).toHaveLength(1);
     expect(workspace).toHaveBeenCalledOnce();
     expect(modeOf(failed, 'base')?.inventory).toBeNull();
     expect(usageOf(failed, 'base', 'tools', 'bash')?.count).toBe(2);

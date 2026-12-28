@@ -561,7 +561,7 @@ describe('buildPayload MCP source with preset', () => {
           { name: 'office-docx', description: '', source: 'bundled', provider: 'dsh-office', resourceBase: { kind: 'directory', path: officeDir }, invocation: { modelInvocable: true, userInvocable: true } },
           // Same shape but the directory names its file differently: the row
           // keeps no preview entry rather than a guessed wrong address.
-          { name: 'odd-doc', description: '', source: 'bundled', provider: 'dsh-badge', resourceBase: { kind: 'directory', path: dir }, invocation: { modelInvocable: true, userInvocable: true } },
+          { name: 'odd-doc', description: '', source: 'bundled', provider: 'example-badge', resourceBase: { kind: 'directory', path: dir }, invocation: { modelInvocable: true, userInvocable: true } },
         ],
       };
       const tools = {
@@ -597,7 +597,7 @@ describe('buildPayload MCP source with preset', () => {
         // solely so its bundled SKILL.md can be previewed. Even if installed
         // beneath a preset/profile directory, it is not a filesystem-discovered
         // preset skill and must remain outside that preset's group/count.
-        { name: 'plugin-skill', description: '', source: 'custom', provider: 'dsh-actions', resourceBase: { kind: 'directory', path: '/presets/cordis/node_modules/dsh-actions/skills/dsh-actions-authoring' }, invocation: { modelInvocable: true, userInvocable: true } },
+        { name: 'plugin-skill', description: '', source: 'custom', provider: 'example-actions', resourceBase: { kind: 'directory', path: '/presets/cordis/node_modules/example-actions/skills/example-actions-authoring' }, invocation: { modelInvocable: true, userInvocable: true } },
       ],
     };
     const tools = {
@@ -632,7 +632,7 @@ describe('buildPayload MCP source with preset', () => {
     // and runtime plugin registrations group by their own directory instead —
     // never by the coarse runtime source, and never into the preset's count.
     expect(payload.skills.find((s) => s.name === 'presetless-dir')?.group).toBe('path:/presets/cordis/skills');
-    expect(payload.skills.find((s) => s.name === 'plugin-skill')?.group).toBe('path:/presets/cordis/node_modules/dsh-actions/skills');
+    expect(payload.skills.find((s) => s.name === 'plugin-skill')?.group).toBe('path:/presets/cordis/node_modules/example-actions/skills');
   });
 
   it('groups same-source skills from different directories by their discovery root', async () => {
@@ -645,7 +645,7 @@ describe('buildPayload MCP source with preset', () => {
     const agents = { get: () => agent };
     const skills = {
       list: () => [
-        { name: 'dsh-actions-authoring', description: '', source: 'bundled', provider: 'dsh-actions', resourceBase: { kind: 'directory', path: '/home/u/.dsh/profiles/desktop/node_modules/dsh-actions/skills/dsh-actions-authoring' }, invocation: { modelInvocable: true, userInvocable: true } },
+        { name: 'example-actions-authoring', description: '', source: 'bundled', provider: 'example-actions', resourceBase: { kind: 'directory', path: '/home/u/.dsh/profiles/desktop/node_modules/example-actions/skills/example-actions-authoring' }, invocation: { modelInvocable: true, userInvocable: true } },
         { name: 'office-docx', description: '', source: 'bundled', provider: 'dsh-office', resourceBase: { kind: 'directory', path: '/app/runtime/office-skills/office-docx' }, invocation: { modelInvocable: true, userInvocable: true } },
         { name: 'office-pptx', description: '', source: 'bundled', provider: 'dsh-office', resourceBase: { kind: 'directory', path: '/app/runtime/office-skills/office-pptx' }, invocation: { modelInvocable: true, userInvocable: true } },
         // A virtual skill has no directory at all: it keeps plain source
@@ -665,8 +665,8 @@ describe('buildPayload MCP source with preset', () => {
       },
     };
     const payload = await buildPayload(services as never, 's1', EMPTY_STATE);
-    expect(payload.skills.find((s) => s.name === 'dsh-actions-authoring')?.group)
-      .toBe('path:/home/u/.dsh/profiles/desktop/node_modules/dsh-actions/skills');
+    expect(payload.skills.find((s) => s.name === 'example-actions-authoring')?.group)
+      .toBe('path:/home/u/.dsh/profiles/desktop/node_modules/example-actions/skills');
     expect(payload.skills.find((s) => s.name === 'office-docx')?.group).toBe('path:/app/runtime/office-skills');
     expect(payload.skills.find((s) => s.name === 'office-pptx')?.group).toBe('path:/app/runtime/office-skills');
     expect(payload.skills.find((s) => s.name === 'virtual')).not.toHaveProperty('group');

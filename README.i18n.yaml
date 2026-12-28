@@ -1,9 +1,8 @@
-# Multilingual consistency record: the git blob hash of each side as of the last
-# confirmed-consistent state. All languages carry equal authority; after editing
-# any side, bring the others along and re-record with:
-#   git hash-object README.md README.en.md README.ja.md README.ko.md
+# Bilingual consistency record: the git blob hash of each side as of the last
+# confirmed-consistent state. Both README.md (Chinese, primary) and README.en.md
+# carry equal authority; after editing either side, bring the other along and
+# re-record with:
+#   git hash-object README.md README.en.md
 # Primary README.md is Chinese; English lives in README.en.md.
-README.md: 981b3403a993323f6308705c0790141e24bccdb3
-README.en.md: b5cf7ce5c1dfc38fb620e31c4bef5c02c1b0c09b
-README.ja.md: 0e3cafde346c51d55a1685d965357d66b546adae
-README.ko.md: 82d9c9fa5127e2832f8545090b2c51336b8d553c
+README.md: 41c3ae46a68f601ba645017c2e52b88f79e89275
+README.en.md: e3a2080689995333ee035e3df61d2568199a971e

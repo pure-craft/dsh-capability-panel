@@ -7,7 +7,7 @@ import type { ToolkitSettingsAccess } from './settings-scope.js';
 import { buildPayload, EMPTY_STATE, parentDir } from './catalog.js';
 import type { CapabilityController } from './capabilities.js';
 import { createCliRegistry, readCliConnectors } from './cli.js';
-import { errorMessage, HttpError } from './errors.js';
+import { errorMessage, HttpError, redactDiagnostic } from './errors.js';
 import { restartMcpServer } from './mcp-connections.js';
 import { openSourceFolder } from './open-source-folder.js';
 import type { PresetToolController } from './preset-tools.js';
@@ -198,8 +198,19 @@ export function createRouteHandler(
         if (ranges.length > 1 || (range !== undefined && !isInsightsRange(range))) throw new ClientRequestError('invalid insights range');
         const sessionId = url.searchParams.get('session');
         const presetId = url.searchParams.get('preset');
+        const limitValues = url.searchParams.getAll('limit');
+        const limitRaw = limitValues[0];
+        let limit: number | undefined;
+        if (limitValues.length > 1) throw new ClientRequestError('invalid backfill limit');
+        if (limitRaw !== undefined) {
+          if (!backfill || !/^[1-9]\d*$/.test(limitRaw)) throw new ClientRequestError('invalid backfill limit');
+          const parsed = Number(limitRaw);
+          if (!Number.isSafeInteger(parsed) || parsed > 20) throw new ClientRequestError('invalid backfill limit');
+          limit = parsed;
+        }
         const query: InsightsQuery = { scope: requestedScope, ...(range === undefined ? {} : { range }),
-          ...(sessionId ? { sessionId } : {}), ...(presetId ? { presetId } : {}) };
+          ...(sessionId ? { sessionId } : {}), ...(presetId ? { presetId } : {}),
+          ...(limit === undefined ? {} : { limit }) };
         json(res, 200, backfill ? await insights.backfill(query) : await insights.read(query));
         return;
       }
@@ -358,7 +369,7 @@ export function createRouteHandler(
           } catch { /* preset lookup failed — leave folderPath undefined */ }
         }
         if (folderPath === undefined) {
-          json(res, 404, { error: `cannot open folder for source "${source}"` });
+          json(res, 404, { error: `cannot open folder for source "${redactDiagnostic(source)}"` });
           return;
         }
         try {

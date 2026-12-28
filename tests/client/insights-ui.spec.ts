@@ -9,7 +9,7 @@ vi.mock('../../src/client/store.js', () => ({
   refresh: vi.fn(),
   setCapability: vi.fn(),
 }));
-import { InsightsKpis, InsightsMatrix, InsightsRanking, InsightsSection, InsightsTrend } from '../../src/client/insights.js';
+import { InsightsBackfillPicker, InsightsKpis, InsightsMatrix, InsightsRanking, InsightsSection, InsightsTrend } from '../../src/client/insights.js';
 import type { InsightMode, InsightsPayload } from '../../src/insights-contract.js';
 import { insightTrend } from '../../src/client/insights-model.js';
 
@@ -38,6 +38,7 @@ describe('insights section initial SSR copy and control wiring', () => {
     expect(markup).toContain('全部时间');
     expect(markup).toContain('刷新');
     expect(markup).not.toContain('补录历史会话');
+    expect(markup).not.toContain('ci-backfill-picker');
     expect(markup).toContain('正在读取统计…');
     expect(markup).not.toContain('当前工作区');
     expect(markup).not.toContain('session store failed');
@@ -63,15 +64,30 @@ describe('insights KPI actions', () => {
     expect(markup).toContain('ci-kpi-sessions');
     expect(markup).toContain('覆盖会话');
     expect(markup).toContain('ci-kpi-action');
-    expect(markup).toContain('aria-label="补录历史会话"');
-    expect(markup).toContain('title="补录历史会话"');
-    expect(markup).toMatch(/<button[^>]*class="ci-kpi-action"[^>]*>补录<\/button>/);
+    expect(markup).toContain('aria-label="点击补录历史会话"');
+    expect(markup).toContain('title="点击补录历史会话"');
+    expect(markup).toMatch(/<button[^>]*class="ci-kpi-action"[^>]*>点击补录<\/button>/);
     expect(markup).toContain('ci-kpi-warn');
     expect(markup).toMatch(/class="ci-kpi-foot"/);
     expect(markup).toContain('ci-kpi-hint');
     expect(markup).toContain('按能力分别累计');
     expect(markup).toContain('至少调用 1 次');
     expect(markup).toContain('历史调用但当前已不存在');
+  });
+
+  it('renders backfill range choices instead of starting a full-history backfill', () => {
+    const markup = renderToStaticMarkup(React.createElement(InsightsBackfillPicker, {
+      locale: 'zh-CN', onSelect: () => {}, onCancel: () => {},
+    }));
+    expect(markup).toContain('role="group"');
+    expect(markup).toContain('aria-label="选择补录范围"');
+    expect(markup).toContain('选择补录范围');
+    expect(markup).toContain('按会话从新到旧补录');
+    expect(markup).toMatch(/<button[^>]*class="ci-backfill-option"[^>]*>最近 20 个会话<\/button>/);
+    expect(markup).toMatch(/<button[^>]*class="ci-backfill-option"[^>]*>最近 100 个会话<\/button>/);
+    expect(markup).toContain('title="会话较多时会处理较久，建议先补一小批"');
+    expect(markup).toMatch(/<button[^>]*class="ci-backfill-option ci-backfill-option-all"[^>]*>全部历史<\/button>/);
+    expect(markup).toMatch(/<button[^>]*class="ci-insights-button ci-backfill-cancel"[^>]*>取消<\/button>/);
   });
 
   it('disables the card action and swaps copy while backfilling', () => {
@@ -115,31 +131,63 @@ describe('insights visual components', () => {
       warnings: [],
     };
     const markup = renderToStaticMarkup(React.createElement(InsightsTrend, { trend: insightTrend(payload), locale: 'zh-CN' }));
-    expect(markup).toContain('role="img"');
-    expect(markup).toContain('ci-trend-seg ci-cat-bg-tools');
-    expect(markup).toContain('ci-trend-seg ci-cat-bg-mcp');
-    expect(markup).toContain('ci-trend-seg ci-cat-bg-cli');
+    expect(markup).toContain('ci-trend-chart');
+    expect(markup).toContain('ci-trend-summary');
+    expect(markup).toContain('区间合计');
+    expect(markup).toContain('7 次');
+    expect(markup).toContain('日均');
+    expect(markup).toContain('3.5 次');
+    expect(markup).toContain('峰值日');
+    expect(markup).toContain('01-02 · 4 次');
+    expect(markup).toContain('visx-bar-stack');
+    expect(markup).toContain('ci-trend-bars');
+    expect(markup).toContain('ci-trend-average-line');
+    expect(markup).toContain('ci-trend-average-label');
+    expect(markup).toContain('日均 3.5');
+    expect(markup).toContain('ci-trend-hit');
+    expect(markup).toContain('ci-trend-dot ci-cat-bg-tools');
+    expect(markup).toContain('ci-trend-dot ci-cat-bg-mcp');
+    expect(markup).toContain('ci-trend-dot ci-cat-bg-cli');
     expect(markup).toContain('01-02');
     expect(markup).toContain('工具');
     expect(markup).toContain('CLI');
+    expect(markup).toContain('ci-sr-only');
+    expect(markup).toContain('1970-01-02');
     const empty = renderToStaticMarkup(React.createElement(InsightsTrend, { trend: insightTrend({ ...payload, days: [] }), locale: 'zh-CN' }));
     expect(empty).toContain('该时间范围内暂无调用趋势');
   });
 
-  it('renders ranking bars, removed tags, unused/unknown states and session controls', () => {
+  it('renders Visx ranking chart, removed tags, unused/unknown states and session controls', () => {
     const rows = [
-      { name: 'first', label: 'First tool', category: 'tools' as const, count: 20, removed: false, lastUsed: null },
+      { name: 'first', label: 'First tool with a long capability name for truncation', category: 'tools' as const, count: 20, removed: false, lastUsed: null },
       { name: 'second', label: 'Second tool', category: 'tools' as const, count: 5, removed: true, lastUsed: null },
       { name: 'zero', label: 'Zero tool', category: 'skills' as const, count: 0, removed: false, lastUsed: null },
-      { name: 'unknown', label: 'Unknown tool', category: 'cli' as const, count: null, removed: false, lastUsed: null },
+      { name: 'unknown', label: '未知工具', category: 'cli' as const, count: null, removed: false, lastUsed: null },
     ];
     const markup = renderToStaticMarkup(React.createElement(InsightsRanking, {
       rows, locale: 'zh-CN', category: 'all',
       renderControl: (row) => row.name === 'second' ? React.createElement('button', null, 'Session toggle') : null,
     }));
     expect(markup).toContain('能力排行');
-    expect([...markup.matchAll(/style="width:(\d+)%"/g)].map((match) => match[1])).toEqual(['100', '25']);
-    expect(markup.match(/class="ci-insights-meter"/g)).toHaveLength(2);
+    expect(markup).toContain('ci-ranking-canvas');
+    expect(markup).toContain('ci-ranking-bar ci-cat-fill-tools');
+    expect(markup).toContain('ci-ranking-hit');
+    expect(markup).toContain('ci-ranking-label');
+    expect(markup).toContain('ci-ranking-value');
+    expect(markup).toContain('ci-ranking-share');
+    expect(markup).toContain('ci-ranking-rank');
+    expect(markup).not.toContain('ci-ranking-track');
+    expect(markup).toContain('>80%</text>');
+    expect(markup).toContain('ci-ranking-legend');
+    expect(markup).toContain('ci-ranking-chart');
+    expect(markup).toContain('ci-ranking-details');
+    expect(markup).toContain('全部明细（4 项）');
+    expect(markup).toMatch(/<details[^>]*class="ci-ranking-details"[^>]*open/);
+    expect(markup.match(/ci-ranking-bar ci-cat-fill-/g)).toHaveLength(2);
+    expect(markup).toContain('>20</text>');
+    expect(markup).toContain('>5</text>');
+    expect(markup).toContain('>0</text>');
+    expect(markup).toContain('>—</text>');
     expect(markup).toContain('ci-row-used');
     expect(markup).toContain('ci-row-idle');
     expect(markup).toContain('未使用');
@@ -147,9 +195,22 @@ describe('insights visual components', () => {
     expect(markup).toContain('已移除');
     expect(markup).toContain('占比 80%');
     expect(markup).toContain('Session toggle');
-    expect(markup).toContain('<span>0</span><span>20</span>');
+    expect(markup).toContain('First tool with a long capability name for truncation');
     expect(renderToStaticMarkup(React.createElement(InsightsRanking, {
       rows: [], locale: 'zh-CN', category: 'all', renderControl: () => null,
     }))).toBe('');
+  });
+
+  it('caps the ranking chart and keeps remaining capabilities in collapsed details', () => {
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      name: `tool-${index}`, label: `Tool ${index}`, category: 'tools' as const, count: 12 - index, removed: false, lastUsed: null,
+    }));
+    const markup = renderToStaticMarkup(React.createElement(InsightsRanking, {
+      rows, locale: 'zh-CN', category: 'tools', renderControl: () => null,
+    }));
+    expect(markup).toContain('展示前 10 项，共 12 项');
+    expect(markup.match(/ci-ranking-bar ci-cat-fill-/g)).toHaveLength(10);
+    expect(markup).not.toMatch(/<details[^>]*ci-ranking-details[^>]*open/);
+    expect(markup).toContain('Tool 11');
   });
 });

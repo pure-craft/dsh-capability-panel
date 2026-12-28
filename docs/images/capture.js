@@ -4,9 +4,14 @@
  * 原理:把目标 DOM 克隆进 SVG <foreignObject>,内联文档样式表和 :root 的
  * CSS 变量,栅格化到 2x canvas 后下载 PNG。产出即真实渲染,非手绘示意。
  *
+ * 隐私要求:只在隔离的 demo profile 或模拟数据下截图;提交前确认画面不含
+ * 真实会话标题、工作区名称、本地路径、账号、令牌或凭据。仓库内的文档截图
+ * 使用合成数据生成,不要直接用生产环境页面覆盖。
+ *
  * 用法:
- *   1. 打开会话面板(输入框右侧上下文图标)→ 运行 shot('.ci-panel', 'panel.png')
- *   2. 打开 设置 → 能力面板 → 运行 shot('.ci-preset-section', 'settings.png')
+ *   1. 打开会话面板(输入框右侧滑杆图标)→ 运行 shot('.ci-panel', 'panel-session.png')
+ *   2. 打开 左侧主导航 → 能力面板 → 运行 shot('.ci-preset-section', 'panel-settings.png')
+ *   3. 切换到 CLI / 数据统计标签后,分别截取对应区域。
  */
 async function shot(selector, filename) {
   const target = document.querySelector(selector);

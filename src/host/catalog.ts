@@ -7,6 +7,7 @@ import { readConfiguredMcpServers } from './mcp-connections.js';
 import { visibleToolInventory } from './tool-inventory.js';
 import type { ToolSummary } from './tool-inventory.js';
 import { loadFileAddressFor, previewAddressFor, resolveInstructionFile } from './skill-preview.js';
+import { redactDiagnostic } from './errors.js';
 
 /** Coerce a skill summary field to a string, falling back when the runtime shape is wrong. */
 export function coerceString(value: unknown, fallback: string): string {
@@ -152,7 +153,7 @@ async function readAvailable(
     }
     return out;
   } catch (error) {
-    degraded.push(`skills read failed: ${error instanceof Error ? error.message : String(error)}`);
+    degraded.push(`skills read failed: ${redactDiagnostic(error instanceof Error ? error.message : String(error))}`);
     return [];
   }
 }
@@ -212,7 +213,7 @@ function readLogFacts(
       pruned: prunedLoadSeqs(loads, resultSeqs, surfaceSeqs, events),
     };
   } catch (error) {
-    degraded.push(`event read failed: ${error instanceof Error ? error.message : String(error)}`);
+    degraded.push(`event read failed: ${redactDiagnostic(error instanceof Error ? error.message : String(error))}`);
     return empty;
   }
 }
@@ -309,7 +310,7 @@ export function readMcp(
     groups.sort((a, b) => a.server.localeCompare(b.server));
     return groups;
   } catch (error) {
-    degraded.push(`tool read failed: ${error instanceof Error ? error.message : String(error)}`);
+    degraded.push(`tool read failed: ${redactDiagnostic(error instanceof Error ? error.message : String(error))}`);
     return [];
   }
 }
@@ -353,7 +354,7 @@ export function readSystemTools(
     collect([...disabledTools].map((name) => ({ name })));
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   } catch (error) {
-    degraded.push(`tool read failed: ${error instanceof Error ? error.message : String(error)}`);
+    degraded.push(`tool read failed: ${redactDiagnostic(error instanceof Error ? error.message : String(error))}`);
     return [];
   }
 }

@@ -6,7 +6,7 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
-## [1.5.0-alpha.1] - 2026-12-28
+## [1.5.0] - 2026-12-28
 
 ### Added
 
@@ -32,12 +32,15 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Removed
 
+- 移除日文、韩文 README，文档只维护中文和英文；文档截图改用合成数据生成，避免暴露真实会话与本地环境信息。
 - 移除 DSH 0.3 及更早版本的兼容代码、旧设置读取、旧导入路径与自建打开器/loopback 模块；最低支持版本为 DSH 0.4.0-rc.1。
 
 ### Internal
 
 - 依赖声明收敛到 DSH 0.4（`engines.dsh` 与 peer 为 `^0.4.0-rc.1`），客户端改回以 peer/dev 方式依赖官方导出的 UI 包 `@deepseek-ai/dsh-client-ui-primitives`，移除 `@base-ui/react` 并同步锁文件。
-- 当前工作树测试 700+（排除嵌套 worktree 副本），补齐生命周期、配置编辑器、存储迁移、MCP 不可用服务器、清理竞态等用例并通过 100% 覆盖率门禁；CI 增加构建、打包与在隔离 DSH 0.4 环境中真实安装的冒烟校验，四语言 README 同步更新。
+- 当前工作树测试 700+（排除嵌套 worktree 副本），补齐生命周期、配置编辑器、存储迁移、MCP 不可用服务器、清理竞态等用例并通过 100% 覆盖率门禁；CI 增加构建、打包与在隔离 DSH 0.4 环境中真实安装的冒烟校验，中英文 README 同步更新并使用合成数据重新截图。
+- 重写中英文 README 与 `docs/DETAIL.md`，对齐当前功能与口径：补充按 preset 暴露 CLI 用法、技能侧栏预览、数据统计视图与补录范围，修正“零运行时依赖”“洞察入口开关”等过期表述并清理文档排版。
+- 失败诊断、预设损坏原因、打开目录错误与补录警告会先隐藏本机 home 目录前缀（替换为 `~`），覆盖自定义 `HOME`、含空格用户名、UNC 与 URL 编码路径，避免路径中的用户名或绝对路径随面板提示回显；测试 fixture 中的内部工具代号改为中性示例，中英文 README 补充截图使用合成演示数据的说明。
 
 ## [1.4.3] - 2026-11-27
 
@@ -66,8 +69,8 @@ All notable changes to this project will be documented here. The format follows 
 
 ### Fixed
 
-- 技能分组不再只按运行时来源名合并：同来源但落在不同目录的技能现在各自按所在目录成组——此前插件自带技能（如 dsh-actions 的编写指南）与宿主内置 Office 技能都报 `bundled` 来源，会被并进同一组，组标题还显示成某一方的目录，看起来就像 Office 技能住在插件安装目录里；「打开源文件夹」也总打开共享该来源的第一个目录。会话面板与「设置 → 能力面板」两处统一按发现根目录分组，打开文件夹精确定位到本组目录（宿主在打开前会用实时技能列表再校验一次该路径）。
-- provider 注册但没有上报指令文件路径的技能（典型：宿主内置的 Office 技能，只把文件位置放在私有 `locator` 字段里）恢复了「在侧边栏打开 SKILL.md」入口：目录包的指令文件按约定就是 `<技能目录>/SKILL.md`，面板现在探测这个位置——文件存在才显示入口；指令文件不叫这个名字的技能（如 dsh-badge 的 `dsh-badge.md`）维持不显示，绝不会指错文件。
+- 技能分组不再只按运行时来源名合并：同来源但落在不同目录的技能现在各自按所在目录成组——此前插件自带技能（如某插件提供的编写指南技能）与宿主内置 Office 技能都报 `bundled` 来源，会被并进同一组，组标题还显示成某一方的目录，看起来就像 Office 技能住在插件安装目录里；「打开源文件夹」也总打开共享该来源的第一个目录。会话面板与「设置 → 能力面板」两处统一按发现根目录分组，打开文件夹精确定位到本组目录（宿主在打开前会用实时技能列表再校验一次该路径）。
+- provider 注册但没有上报指令文件路径的技能（典型：宿主内置的 Office 技能，只把文件位置放在私有 `locator` 字段里）恢复了「在侧边栏打开 SKILL.md」入口：目录包的指令文件按约定就是 `<技能目录>/SKILL.md`，面板现在探测这个位置——文件存在才显示入口；指令文件不叫这个名字的技能（如文件名不是 `SKILL.md` 的技能）维持不显示，绝不会指错文件。
 
 ## [1.4.0] - 2026-09-30
 

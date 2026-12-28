@@ -32,6 +32,8 @@ describe('insights routes', () => {
     expect((await call('?scope=global&range=all')).read).toHaveBeenCalledWith({ scope: 'global', range: 'all' });
     const post = await call('/backfill?session=s&range=30d', 'POST');
     expect(post.backfill).toHaveBeenCalledWith({ sessionId: 's', scope: 'workspace', range: '30d' });
+    const limited = await call('/backfill?session=s&limit=20', 'POST');
+    expect(limited.backfill).toHaveBeenLastCalledWith({ sessionId: 's', scope: 'workspace', limit: 20 });
   });
   it('persists only visibility with all other settings preserved', async () => {
     expect(JSON.parse((await call('/preferences')).text)).toEqual({ insightsEntry: true });
@@ -54,6 +56,10 @@ describe('insights routes', () => {
     ['?range=14d', 'GET', undefined, true, 'application/json', 400],
     ['?range=7d&range=all', 'GET', undefined, true, 'application/json', 400],
     ['/backfill?range=', 'POST', undefined, true, 'application/json', 400],
+    ['?limit=20', 'GET', undefined, true, 'application/json', 400],
+    ['/backfill?limit=0', 'POST', undefined, true, 'application/json', 400],
+    ['/backfill?limit=21', 'POST', undefined, true, 'application/json', 400],
+    ['/backfill?limit=1&limit=2', 'POST', undefined, true, 'application/json', 400],
     ['', 'GET', undefined, false, 'application/json', 503],
     ['/preferences', 'GET', undefined, false, 'application/json', 503],
     ['/preferences', 'DELETE', undefined, true, 'application/json', 405],

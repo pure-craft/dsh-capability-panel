@@ -58,7 +58,7 @@ export default defineConfig({
           functions: 100,
           lines: 100,
         },
-        'src/client/{store,snapshot-store,preset-filter,preset-store,filter,filter-core,disclosure,disclosure-row,row-icon,switch,locale,styles,icons,preview,insights-model,insights-locale,insights-styles,cli-model}.ts': {
+        'src/client/{store,snapshot-store,preset-filter,preset-store,filter,filter-core,disclosure,disclosure-row,row-icon,switch,locale,styles,icons,preview,insights-model,insights-backfill,insights-locale,insights-styles,cli-model}.ts': {
           statements: 100,
           branches: 100,
           functions: 100,

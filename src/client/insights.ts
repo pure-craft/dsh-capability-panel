@@ -1,4 +1,9 @@
 import * as React from 'react';
+import { AxisBottom, AxisLeft } from '@visx/axis';
+import { localPoint } from '@visx/event';
+import { Group } from '@visx/group';
+import { scaleBand, scaleLinear } from '@visx/scale';
+import { BarStack } from '@visx/shape';
 import { CapabilitySearch, CategoryFilter } from './capability-filters.js';
 import type { InsightCategory, InsightMode, InsightsPayload, InsightsRange } from '../insights-contract.js';
 import { DEFAULT_INSIGHTS_RANGE, INSIGHT_CATEGORIES, insightsModeKey, isInsightsRange } from '../insights-contract.js';
@@ -7,9 +12,10 @@ import { getSnapshot, subscribe, refresh, setCapability } from './store.js';
 import { capabilitySwitch } from './switch.js';
 import { insightsText } from './insights-locale.js';
 import {
-  ALL_MODES, filterInsightRows, insightBarPercent, insightModeLabel, insightModeTotal, insightRows, insightSummary, insightTrend,
+  ALL_MODES, filterInsightRows, insightModeLabel, insightModeTotal, insightRows, insightSummary, insightTrend,
   insightsUrl, resolveModeKey, type InsightCategoryFilter, type InsightOrder, type InsightRow, type InsightTrendPoint,
 } from './insights-model.js';
+import { runBackfill } from './insights-backfill.js';
 export { INSIGHTS_CSS } from './insights-styles.js';
 
 export interface InsightsSectionProps {
@@ -91,6 +97,29 @@ export function InsightsKpis({ summary, locale, backfilling, onBackfill }: {
   }));
 }
 
+export function InsightsBackfillPicker({ locale, onSelect, onCancel }: {
+  locale: string;
+  onSelect: (limit: number | null) => void;
+  onCancel: () => void;
+}): React.ReactElement {
+  const h = React.createElement;
+  const text = (key: string) => insightsText(locale, key);
+  return h('div', { className: 'ci-backfill-picker', role: 'group', 'aria-label': text('backfillRangeTitle') },
+    h('div', { className: 'ci-backfill-picker-copy' },
+      h('span', { className: 'ci-backfill-picker-title' }, text('backfillRangeTitle')),
+      h('span', { className: 'ci-backfill-picker-hint' }, text('backfillRangeHint'))),
+    h('div', { className: 'ci-backfill-picker-options' },
+      ...[20, 100].map(limit => h('button', {
+        key: `limit:${limit}`, type: 'button', className: 'ci-backfill-option',
+        onClick: () => { onSelect(limit); },
+      }, text(limit === 20 ? 'backfillRecent20' : 'backfillRecent100'))),
+      h('button', {
+        type: 'button', className: 'ci-backfill-option ci-backfill-option-all',
+        title: text('backfillRangeAllHint'), onClick: () => { onSelect(null); },
+      }, text('backfillRangeAll')),
+      h('button', { type: 'button', className: 'ci-insights-button ci-backfill-cancel', onClick: onCancel }, text('cancel'))));
+}
+
 export function InsightsMatrix({ modes, locale, selectedMode, selectedCategory, onSelect }: {
   modes: readonly InsightMode[];
   locale: string;
@@ -131,6 +160,59 @@ export function InsightsMatrix({ modes, locale, selectedMode, selectedCategory, 
     }));
 }
 
+const TREND_COLORS: Record<InsightCategory, string> = {
+  tools: 'var(--ci-cat-tools)',
+  mcp: 'var(--ci-cat-mcp)',
+  skills: 'var(--ci-cat-skills)',
+  cli: 'var(--ci-cat-cli)',
+};
+
+interface TrendDatum extends Record<string, string | number> {
+  readonly key: string;
+  readonly day: number;
+  readonly label: string;
+  readonly total: number;
+  readonly skills: number;
+  readonly mcp: number;
+  readonly tools: number;
+  readonly cli: number;
+}
+
+function dayFullLabel(day: number): string {
+  return new Date(day * 86_400_000).toISOString().slice(0, 10);
+}
+
+function axisTickValues(labels: readonly string[], chartWidth: number): string[] {
+  if (labels.length <= 8) return [...labels];
+  const maxTicks = Math.max(2, Math.floor(chartWidth / 68));
+  const step = Math.ceil(labels.length / maxTicks);
+  const values = labels.filter((_, index) => index % step === 0);
+  const last = labels[labels.length - 1];
+  if (last !== undefined && values[values.length - 1] !== last) values.push(last);
+  return values;
+}
+
+function TrendTooltipCard({ datum, locale }: { readonly datum: TrendDatum; readonly locale: string }): React.ReactElement {
+  const h = React.createElement;
+  const text = (key: string, params?: Record<string, string | number>) => insightsText(locale, key, params);
+  const format = new Intl.NumberFormat(locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en');
+  const total = Math.max(1, datum.total);
+  const categories = INSIGHT_CATEGORIES.filter(category => datum[category] > 0);
+  return h(React.Fragment, null,
+    h('div', { className: 'ci-trend-tooltip-head' },
+      h('span', null, dayFullLabel(datum.day)),
+      h('span', { className: 'ci-trend-tooltip-total' }, text('count', { count: format.format(datum.total) }))),
+    h('div', { className: 'ci-trend-tooltip-list' },
+      ...categories.map((category) => {
+        const value = datum[category];
+        return h('div', { key: category, className: 'ci-trend-tooltip-row' },
+          h('span', { className: `ci-trend-tooltip-dot ci-cat-bg-${category}`, 'aria-hidden': true }),
+          h('span', { className: 'ci-trend-tooltip-name' }, categoryLabel(locale, category)),
+          h('span', { className: 'ci-trend-tooltip-value' }, format.format(value)),
+          h('span', { className: 'ci-trend-tooltip-share' }, text('percent', { value: Math.round(value / total * 100) })));
+      })));
+}
+
 export function InsightsTrend({ trend, locale }: {
   trend: { points: readonly InsightTrendPoint[]; max: number; categories: readonly InsightCategory[] };
   locale: string;
@@ -138,30 +220,174 @@ export function InsightsTrend({ trend, locale }: {
   const h = React.createElement;
   const text = (key: string, params?: Record<string, string | number>) => insightsText(locale, key, params);
   const format = new Intl.NumberFormat(locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en');
+  const decimal = new Intl.NumberFormat(locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', { maximumFractionDigits: 1 });
+  const canvasRef = React.useRef<HTMLDivElement>(null);
+  const svgRef = React.useRef<SVGSVGElement>(null);
+  const [width, setWidth] = React.useState(720);
+  const [active, setActive] = React.useState<{ index: number; x: number; y: number } | null>(null);
+  React.useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas === null) return;
+    const measure = () => {
+      const next = Math.floor(canvas.clientWidth);
+      if (next > 0) setWidth(Math.max(260, next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => { window.removeEventListener('resize', measure); };
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    return () => { observer.disconnect(); };
+  }, []);
   const { points, max, categories } = trend;
-  if (max === 0 || points.length === 0) return h('p', { className: 'ci-insights-message' }, text('trendEmpty'));
-  const first = points[0]!;
-  const last = points[points.length - 1]!;
-  const middle = points[Math.floor(points.length / 2)]!;
-  return h('figure', { className: 'ci-insights-chart ci-trend-chart' },
-    h('div', { className: 'ci-trend-plot-wrap' },
-      h('div', { className: 'ci-trend-yaxis', 'aria-hidden': true },
-        h('span', null, format.format(max)), h('span', null, format.format(Math.round(max / 2))), h('span', null, '0')),
-      h('div', { className: 'ci-trend-plot', role: 'img', 'aria-label': text('trendTitle') },
-        ...points.map((point) => {
-          const description = `${dayLabel(point.day)} · ${categories.map(category => `${categoryLabel(locale, category)} ${point.values[category]}`).join(' · ')}`;
-          return h('div', { key: point.day, className: 'ci-trend-col', title: description },
-            h('div', { className: 'ci-trend-stack', style: { height: `${point.total / max * 100}%` } },
-              ...categories.map((category) => point.values[category] <= 0 ? null : h('span', {
-                key: category, className: `ci-trend-seg ci-cat-bg-${category}`,
-                style: { height: `${point.values[category] / point.total * 100}%` },
-              }))));
-        }))),
-    h('div', { className: 'ci-trend-xaxis', 'aria-hidden': true },
-      h('span', null, dayLabel(first.day)), h('span', null, dayLabel(middle.day)), h('span', null, dayLabel(last.day))),
-    h('div', { className: 'ci-trend-legend' }, ...categories.map(category =>
+  const data: TrendDatum[] = points.map((point) => ({
+    key: String(point.day),
+    day: point.day,
+    label: dayLabel(point.day),
+    total: point.total,
+    skills: point.values.skills,
+    mcp: point.values.mcp,
+    tools: point.values.tools,
+    cli: point.values.cli,
+  }));
+  const totalCalls = data.reduce((sum, datum) => sum + datum.total, 0);
+  if (max === 0 || data.length === 0) return h('p', { className: 'ci-insights-message' }, text('trendEmpty'));
+  const peak = data.reduce((best, datum) => datum.total > best.total ? datum : best, data[0]!);
+  const average = totalCalls / data.length;
+  const height = width < 520 ? 200 : 252;
+  const margin = { top: 16, right: 12, bottom: 30, left: 40 };
+  const innerWidth = Math.max(120, width - margin.left - margin.right);
+  const innerHeight = height - margin.top - margin.bottom;
+  const labelByKey = new Map(data.map(datum => [datum.key, datum.label]));
+  const xScale = scaleBand<string>({
+    domain: data.map(datum => datum.key),
+    range: [0, innerWidth],
+    padding: data.length > 20 ? 0.28 : 0.4,
+  });
+  const yScale = scaleLinear<number>({ domain: [0, max], range: [innerHeight, 0], nice: true });
+  const yTicks = yScale.ticks(4).filter(value => Number.isInteger(value));
+  const xTicks = axisTickValues(data.map(datum => datum.key), innerWidth);
+  const activeDatum = active === null ? undefined : data[active.index];
+  const categoryTotals = categories.map((category) => ({
+    category,
+    value: data.reduce((sum, datum) => sum + datum[category], 0),
+  }));
+  const showTooltipLeft = active !== null && active.x > width - 200;
+  return h('figure', { className: 'ci-insights-chart ci-trend-chart', 'aria-label': text('trendTitle') },
+    h('div', { className: 'ci-trend-summary' },
+      h('span', { className: 'ci-trend-summary-item' },
+        h('span', { className: 'ci-trend-summary-label' }, text('trendSummaryTotal')),
+        h('strong', null, text('count', { count: format.format(totalCalls) }))),
+      h('span', { className: 'ci-trend-summary-item' },
+        h('span', { className: 'ci-trend-summary-label' }, text('trendSummaryAverage')),
+        h('strong', null, text('count', { count: decimal.format(totalCalls / data.length) }))),
+      h('span', { className: 'ci-trend-summary-item' },
+        h('span', { className: 'ci-trend-summary-label' }, text('trendSummaryPeak')),
+        h('strong', null, `${dayLabel(peak.day)} · ${text('count', { count: format.format(peak.total) })}`))),
+    h('div', {
+      className: 'ci-trend-canvas', ref: canvasRef,
+      onMouseLeave: () => { setActive(null); },
+    },
+      h('svg', {
+        ref: svgRef, width, height, style: { display: 'block', maxWidth: '100%' },
+        role: 'img', 'aria-label': text('trendTitle'),
+        onMouseLeave: () => { setActive(null); },
+      },
+        h(Group, { top: margin.top, left: margin.left },
+          ...yTicks.map(value => h('line', {
+            key: `grid:${value}`, x1: 0, x2: innerWidth, y1: yScale(value), y2: yScale(value), className: 'ci-trend-grid-line',
+          })),
+          h('line', {
+            x1: 0, x2: innerWidth, y1: yScale(average), y2: yScale(average), className: 'ci-trend-average-line',
+          }),
+          activeDatum === undefined ? null : h('rect', {
+            x: xScale(activeDatum.key) ?? 0, y: 0, width: xScale.bandwidth(), height: innerHeight,
+            className: 'ci-trend-hover-band', rx: 3,
+          }),
+          h(BarStack<TrendDatum, InsightCategory>, {
+            data, keys: [...categories], x: (datum: TrendDatum) => datum.key, xScale, yScale,
+            color: (key: InsightCategory) => TREND_COLORS[key],
+            className: 'ci-trend-bars',
+          }),
+          h('text', {
+            x: innerWidth, y: Math.max(10, yScale(average) - 6), textAnchor: 'end',
+            className: 'ci-trend-average-label',
+          }, `${text('trendSummaryAverage')} ${decimal.format(average)}`),
+          ...data.map((datum, index) => {
+            const x = xScale(datum.key) ?? 0;
+            return h('rect', {
+              key: `hit:${datum.key}`, x, y: 0, width: xScale.bandwidth(), height: innerHeight,
+              fill: 'transparent', className: 'ci-trend-hit',
+              onMouseMove: (event: React.MouseEvent<SVGRectElement>) => {
+                const svg = svgRef.current;
+                if (svg === null) return;
+                const point = localPoint(svg, event);
+                if (point === null) return;
+                setActive({ index, x: point.x, y: point.y });
+              },
+            });
+          }),
+          h(AxisLeft, {
+            scale: yScale, numTicks: 4, tickValues: yTicks, hideTicks: true, hideAxisLine: true, tickLength: 0,
+            tickFormat: value => format.format(Number(value)),
+            tickLabelProps: () => ({
+              fill: 'var(--dsw-alias-label-tertiary,#81858c)', fontSize: 11, textAnchor: 'end' as const, dx: -8, dy: '0.32em',
+            }),
+          }),
+          h(AxisBottom, {
+            top: innerHeight, scale: xScale, tickValues: xTicks, hideTicks: true, hideAxisLine: false, tickLength: 0,
+            stroke: 'var(--dsw-alias-border-l2,rgba(0,0,0,.1))',
+            tickFormat: value => labelByKey.get(String(value)) ?? String(value),
+            tickLabelProps: () => ({
+              fill: 'var(--dsw-alias-label-tertiary,#81858c)', fontSize: 11, textAnchor: 'middle' as const, dy: '0.65em',
+            }),
+          }))),
+      active === null || activeDatum === undefined ? null : h('div', {
+        className: 'ci-trend-tooltip', role: 'status',
+        style: {
+          left: showTooltipLeft ? active.x - 12 : active.x + 12,
+          top: Math.min(Math.max(active.y, 56), height - 56),
+          transform: showTooltipLeft ? 'translate(-100%, -50%)' : 'translateY(-50%)',
+        },
+      }, h(TrendTooltipCard, { datum: activeDatum, locale }))),
+    h('div', { className: 'ci-trend-legend' }, ...categoryTotals.map(({ category, value }) =>
       h('span', { key: category, className: 'ci-trend-legend-item' },
-        h('span', { className: `ci-trend-dot ci-cat-bg-${category}`, 'aria-hidden': true }), categoryLabel(locale, category)))));
+        h('span', { className: `ci-trend-dot ci-cat-bg-${category}`, 'aria-hidden': true }),
+        categoryLabel(locale, category),
+        h('span', { className: 'ci-trend-legend-value' }, format.format(value))))),
+    h('table', { className: 'ci-sr-only' },
+      h('caption', null, text('trendTitle')),
+      h('thead', null, h('tr', null,
+        h('th', { scope: 'col' }, text('mode')),
+        ...categories.map(category => h('th', { key: category, scope: 'col' }, categoryLabel(locale, category))),
+        h('th', { scope: 'col' }, text('total')))),
+      h('tbody', null, ...data.map(datum => h('tr', { key: datum.key },
+        h('th', { scope: 'row' }, dayFullLabel(datum.day)),
+        ...categories.map(category => h('td', { key: category }, datum[category])),
+        h('td', null, datum.total))))));
+}
+
+const RANKING_CHART_LIMIT = 10;
+
+interface RankingDatum {
+  readonly key: string;
+  readonly row: InsightRow;
+  readonly label: string;
+  readonly category: InsightCategory;
+}
+
+function truncateSvgLabel(label: string, maxPixels: number): string {
+  let width = 0;
+  let result = '';
+  for (const char of label) {
+    const charWidth = /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/u.test(char) ? 11.5 : 6.8;
+    if (width + charWidth > Math.max(24, maxPixels - 10)) return `${result}…`;
+    width += charWidth;
+    result += char;
+  }
+  return result;
 }
 
 export function InsightsRanking({ rows, locale, category, renderControl }: {
@@ -170,34 +396,183 @@ export function InsightsRanking({ rows, locale, category, renderControl }: {
   category: InsightCategoryFilter;
   renderControl: (row: InsightRow) => React.ReactElement | null;
 }): React.ReactElement | null {
-  if (rows.length === 0) return null;
   const h = React.createElement;
   const text = (key: string, params?: Record<string, string | number>) => insightsText(locale, key, params);
   const format = new Intl.NumberFormat(locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en');
-  const maximum = rows.reduce((max, row) => Math.max(max, row.count ?? 0), 0);
+  const canvasRef = React.useRef<HTMLDivElement>(null);
+  const svgRef = React.useRef<SVGSVGElement>(null);
+  const [width, setWidth] = React.useState(720);
+  const [active, setActive] = React.useState<{ index: number; x: number; y: number } | null>(null);
+  React.useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas === null) return;
+    const measure = () => {
+      const next = Math.floor(canvas.clientWidth);
+      if (next > 0) setWidth(Math.max(260, next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => { window.removeEventListener('resize', measure); };
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    return () => { observer.disconnect(); };
+  }, []);
+  if (rows.length === 0) return null;
+
+  const chartRows: RankingDatum[] = rows.slice(0, RANKING_CHART_LIMIT).map(row => ({
+    key: `${row.category}:${row.name}`,
+    row,
+    label: row.label,
+    category: row.category,
+  }));
+  const controls = rows.map(row => renderControl(row));
+  const hasControls = controls.some(control => control !== null);
+  const maximum = chartRows.reduce((max, datum) => Math.max(max, datum.row.count ?? 0), 0);
   const totalCount = rows.reduce((sum, row) => sum + (row.count ?? 0), 0);
-  return h('figure', { className: 'ci-insights-chart ci-insights-ranking' },
+  const margin = { top: 8, right: width < 520 ? 44 : 56, bottom: maximum > 0 ? 26 : 0, left: width < 520 ? 112 : Math.min(200, Math.max(156, Math.round(width * 0.23))) };
+  const rowHeight = 36;
+  const innerWidth = Math.max(110, width - margin.left - margin.right);
+  const innerHeight = chartRows.length * rowHeight;
+  const height = margin.top + innerHeight + margin.bottom;
+  const yScale = scaleBand<string>({ domain: chartRows.map(datum => datum.key), range: [0, innerHeight], padding: 0.22 });
+  const xScale = scaleLinear<number>({ domain: [0, maximum > 0 ? maximum : 1], range: [0, innerWidth], nice: true });
+  const xTicks = maximum > 0 ? xScale.ticks(4).filter(value => Number.isInteger(value)) : [];
+  const activeDatum = active === null ? undefined : chartRows[active.index];
+  const activeRow = activeDatum?.row;
+  const showTooltipLeft = active !== null && active.x > width - 230;
+  const visibleCategories = INSIGHT_CATEGORIES.filter(cat => chartRows.some(datum => datum.category === cat));
+  const countLabel = (row: InsightRow): string => row.count === null ? text('unknown') : row.count === 0 ? text('unusedLabel') : text('count', { count: format.format(row.count) });
+  const shareValue = (row: InsightRow): string | null => row.count !== null && row.count > 0 && totalCount > 0
+    ? text('percent', { value: Math.round(row.count / totalCount * 100) }) : null;
+  const shareLabel = (row: InsightRow): string | null => shareValue(row) === null ? null : text('share', { value: Math.round((row.count ?? 0) / totalCount * 100) });
+  const chartNote = rows.length > chartRows.length
+    ? text('rankingChartTopNote', { shown: chartRows.length, total: rows.length })
+    : text('rankingChartHint', { shown: chartRows.length });
+
+  return h('figure', { className: 'ci-insights-chart ci-insights-ranking ci-ranking-chart' },
     h('figcaption', { className: 'ci-insights-caption' }, text('detailTitle'), category === 'all' ? '' : ` · ${categoryLabel(locale, category)}`),
-    h('ol', { className: 'ci-insights-list', role: 'list' }, ...rows.map((row, index) => {
-      const count = row.count === null ? text('unknown') : row.count === 0 ? text('unusedLabel') : text('count', { count: format.format(row.count) });
-      const share = row.count !== null && row.count > 0 && totalCount > 0
-        ? text('share', { value: Math.round(row.count / totalCount * 100) }) : null;
-      const hasUsage = row.count !== null && row.count > 0;
-      return h('li', { key: `${row.category}:${row.name}`, className: `ci-insights-row ${hasUsage ? 'ci-row-used' : 'ci-row-idle'}` },
-        h('span', { className: 'ci-insights-rank', 'aria-hidden': true }, index + 1),
-        h('div', { className: 'ci-insights-row-main' },
-          h('div', { className: 'ci-insights-row-head' },
-            h('span', { className: 'ci-insights-name', title: row.name }, row.label),
-            category === 'all' ? h('span', { className: 'ci-tag' }, categoryLabel(locale, row.category)) : null,
-            row.removed ? h('span', { className: 'ci-tag ci-tag-removed', title: text('removedHint') }, text('removedTag')) : null)),
-        h('div', { className: 'ci-insights-row-stats' },
-          h('span', { className: 'ci-insights-count' }, count),
-          share === null ? null : h('span', { className: 'ci-insights-share' }, share)),
-        hasUsage ? h('span', { className: 'ci-insights-meter', 'aria-hidden': true },
-          h('span', { className: `ci-insights-meter-fill ci-cat-bg-${row.category}`, style: { width: `${insightBarPercent(row.count, maximum)}%` } })) : null,
-        h('span', { className: 'ci-insights-row-control' }, renderControl(row)));
-    })),
-    maximum > 0 ? h('div', { className: 'ci-insights-axis', 'aria-hidden': true }, h('span', null, '0'), h('span', null, format.format(maximum))) : null);
+    h('p', { className: 'ci-ranking-note' }, chartNote),
+    h('div', {
+      className: 'ci-ranking-canvas', ref: canvasRef,
+      onMouseLeave: () => { setActive(null); },
+    },
+      h('svg', {
+        ref: svgRef, width, height, style: { display: 'block', maxWidth: '100%' },
+        role: 'img', 'aria-label': text('rankingChartLabel'),
+        onMouseLeave: () => { setActive(null); },
+      },
+        h(Group, { top: margin.top, left: margin.left },
+          ...xTicks.map(value => h('line', {
+            key: `grid:${value}`, x1: xScale(value), x2: xScale(value), y1: 0, y2: innerHeight, className: 'ci-ranking-grid-line',
+          })),
+          activeDatum === undefined ? null : h('rect', {
+            x: 0, y: yScale(activeDatum.key) ?? 0, width: innerWidth, height: yScale.bandwidth(),
+            className: 'ci-ranking-hover-band', rx: 6,
+          }),
+          ...chartRows.map((datum) => {
+            const rowTop = yScale(datum.key) ?? 0;
+            const barHeight = Math.min(16, yScale.bandwidth());
+            const count = datum.row.count;
+            const barWidth = count !== null && count > 0 ? Math.max(3, xScale(count)) : 0;
+            const numeric = count === null ? '—' : format.format(count);
+            const share = shareValue(datum.row);
+            const valueX = barWidth > 0 ? barWidth + 8 : 2;
+            return h(Group, { key: `row:${datum.key}`, top: rowTop },
+              barWidth > 0 ? h('rect', {
+                x: 0, y: (yScale.bandwidth() - barHeight) / 2, width: barWidth, height: barHeight, rx: 4,
+                className: `ci-ranking-bar ci-cat-fill-${datum.category}`,
+              }) : null,
+              h('text', {
+                x: valueX, y: share === null ? yScale.bandwidth() / 2 : yScale.bandwidth() / 2 - 4,
+                dy: '0.32em', textAnchor: 'start', className: 'ci-ranking-value',
+              }, numeric),
+              share === null ? null : h('text', {
+                x: valueX, y: yScale.bandwidth() / 2 + 9,
+                dy: '0.32em', textAnchor: 'start', className: 'ci-ranking-share',
+              }, share));
+          }),
+          ...chartRows.map((datum, index) => h('text', {
+            key: `label:${datum.key}`,
+            x: -10,
+            y: (yScale(datum.key) ?? 0) + yScale.bandwidth() / 2,
+            dy: '0.32em',
+            textAnchor: 'end',
+            className: 'ci-ranking-label',
+          },
+          h('tspan', { className: 'ci-ranking-rank' }, String(index + 1)),
+          h('tspan', { dx: 7 }, truncateSvgLabel(datum.label, margin.left - 36)))),
+          ...chartRows.map((datum, index) => {
+            const rowTop = yScale(datum.key) ?? 0;
+            return h('rect', {
+              key: `hit:${datum.key}`,
+              x: 0, y: rowTop, width: innerWidth + margin.right - 6, height: yScale.bandwidth(),
+              fill: 'transparent', className: 'ci-ranking-hit',
+              onMouseMove: (event: React.MouseEvent<SVGRectElement>) => {
+                const svg = svgRef.current;
+                if (svg === null) return;
+                const point = localPoint(svg, event);
+                if (point === null) return;
+                setActive({ index, x: point.x, y: point.y });
+              },
+            });
+          }),
+          maximum > 0 ? h(AxisBottom, {
+            top: innerHeight, scale: xScale, tickValues: xTicks, hideTicks: true, hideAxisLine: false, tickLength: 0,
+            stroke: 'var(--dsw-alias-border-l2,rgba(0,0,0,.1))',
+            tickFormat: value => format.format(Number(value)),
+            tickLabelProps: () => ({
+              fill: 'var(--dsw-alias-label-tertiary,#81858c)', fontSize: 11, textAnchor: 'middle' as const, dy: '0.65em',
+            }),
+          }) : null)),
+      active === null || activeDatum === undefined || activeRow === undefined ? null : h('div', {
+        className: 'ci-trend-tooltip ci-ranking-tooltip', role: 'status',
+        style: {
+          left: showTooltipLeft ? active.x - 12 : active.x + 12,
+          top: Math.min(Math.max(active.y, 48), height - 48),
+          transform: showTooltipLeft ? 'translate(-100%, -50%)' : 'translateY(-50%)',
+        },
+      },
+        h('div', { className: 'ci-trend-tooltip-head' },
+          h('span', { className: 'ci-ranking-tooltip-title' }, `#${active.index + 1} ${activeRow.label}`),
+          h('span', { className: 'ci-trend-tooltip-total' }, countLabel(activeRow))),
+        h('div', { className: 'ci-ranking-tooltip-meta' },
+          h('span', { className: `ci-trend-tooltip-dot ci-cat-bg-${activeRow.category}`, 'aria-hidden': true }),
+          h('span', null, categoryLabel(locale, activeRow.category)),
+          activeRow.removed ? h('span', { className: 'ci-tag ci-tag-removed', title: text('removedHint') }, text('removedTag')) : null,
+          shareLabel(activeRow) === null ? null : h('span', { className: 'ci-trend-tooltip-share' }, shareLabel(activeRow))))),
+    visibleCategories.length > 1 ? h('div', { className: 'ci-ranking-legend' }, ...visibleCategories.map(cat =>
+      h('span', { key: cat, className: 'ci-trend-legend-item' },
+        h('span', { className: `ci-trend-dot ci-cat-bg-${cat}`, 'aria-hidden': true }),
+        categoryLabel(locale, cat)))) : null,
+    h('details', { className: 'ci-ranking-details', open: hasControls ? true : undefined },
+      h('summary', { className: 'ci-ranking-details-summary' }, text('rankingDetails', { count: rows.length })),
+      h('ol', { className: 'ci-insights-list ci-ranking-detail-list', role: 'list' }, ...rows.map((row, index) => {
+        const hasUsage = row.count !== null && row.count > 0;
+        const share = shareLabel(row);
+        return h('li', { key: `${row.category}:${row.name}`, className: `ci-insights-row ci-ranking-detail-row ${hasUsage ? 'ci-row-used' : 'ci-row-idle'}` },
+          h('span', { className: 'ci-insights-rank', 'aria-hidden': true }, index + 1),
+          h('div', { className: 'ci-insights-row-main' },
+            h('div', { className: 'ci-insights-row-head' },
+              h('span', { className: 'ci-insights-name', title: row.name }, row.label),
+              category === 'all' ? h('span', { className: 'ci-tag' }, categoryLabel(locale, row.category)) : null,
+              row.removed ? h('span', { className: 'ci-tag ci-tag-removed', title: text('removedHint') }, text('removedTag')) : null)),
+          h('div', { className: 'ci-insights-row-stats' },
+            h('span', { className: 'ci-insights-count' }, countLabel(row)),
+            share === null ? null : h('span', { className: 'ci-insights-share' }, share)),
+          h('span', { className: 'ci-insights-row-control' }, controls[index]));
+      })),
+      h('table', { className: 'ci-sr-only' },
+        h('caption', null, text('detailTitle')),
+        h('thead', null, h('tr', null,
+          h('th', { scope: 'col' }, text('category')),
+          ...chartRows.map(datum => h('th', { key: datum.key, scope: 'col' }, datum.label)),
+          h('th', { scope: 'col' }, text('total')))),
+        h('tbody', null, h('tr', null,
+          h('th', { scope: 'row' }, text('detailTitle')),
+          ...chartRows.map(datum => h('td', { key: datum.key }, countLabel(datum.row))),
+          h('td', null, format.format(totalCount)))))));
 }
 
 export function InsightsSection(props: InsightsSectionProps): React.ReactElement {
@@ -217,13 +592,14 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   const [error, setError] = React.useState<string | null>(null);
   const [revision, setRevision] = React.useState(0);
   const [backfilling, setBackfilling] = React.useState(false);
+  const [backfillPickerOpen, setBackfillPickerOpen] = React.useState(false);
   const [backfillNote, setBackfillNote] = React.useState<string | null>(null);
   const generation = React.useRef(0);
   const actionGeneration = React.useRef(0);
   const requestUrl = insightsUrl(props.sessionId, effectiveScope, range);
   React.useEffect(() => {
     actionGeneration.current += 1;
-    setBackfilling(false); setBackfillNote(null);
+    setBackfilling(false); setBackfillPickerOpen(false); setBackfillNote(null);
     return () => { actionGeneration.current += 1; };
   }, [props.sessionId, scope]);
   React.useEffect(() => {
@@ -243,38 +619,37 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   }, [requestUrl, range, effectiveScope, revision, locale]);
   React.useEffect(() => { if (props.sessionId !== undefined) void refresh(props.sessionId); }, [props.sessionId]);
 
-  const backfill = () => {
+  const backfill = (target: number | null) => {
     const mine = actionGeneration.current;
-    setBackfilling(true); setError(null); setBackfillNote(text('backfillLoading'));
-    let processed = 0;
-    let skipped = 0;
-    let remaining = 0;
-    let warnings: string[] = [];
-    const run = async () => {
-      for (let round = 0; round < 500; round++) {
-        if (mine !== actionGeneration.current) return;
-        const value = await getJson(insightsUrl(props.sessionId, effectiveScope).replace('/insights?', '/insights/backfill?'), {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
-        });
-        if (value === null || typeof value !== 'object' || !('processedSessions' in value) || !('remainingSessions' in value)
-          || typeof value.processedSessions !== 'number' || typeof value.remainingSessions !== 'number') throw new Error('Invalid backfill response');
-        const skippedValue = 'skippedSessions' in value && typeof value.skippedSessions === 'number' ? value.skippedSessions : 0;
-        warnings = 'warnings' in value && Array.isArray(value.warnings)
-          ? value.warnings.filter((warning): warning is string => typeof warning === 'string') : [];
-        processed += value.processedSessions;
-        skipped += skippedValue;
-        remaining = value.remainingSessions;
-        if (mine !== actionGeneration.current) return;
-        if (remaining > 0) setBackfillNote(text('backfillProgress', { processed, remaining }));
-        if (remaining <= 0 || (value.processedSessions === 0 && skippedValue === 0)) break;
-      }
-      if (mine !== actionGeneration.current) return;
-      const summary = remaining <= 0 ? text('backfillDone', { processed, skipped }) : text('backfillPartial', { processed, remaining });
+    setBackfillPickerOpen(false);
+    setBackfilling(true); setError(null);
+    setBackfillNote(target === null ? text('backfillLoading') : text('backfillScopedLoading', { count: target }));
+    const base = insightsUrl(props.sessionId, effectiveScope).replace('/insights?', '/insights/backfill?');
+    void runBackfill({
+      baseUrl: base,
+      target,
+      isCurrent: () => mine === actionGeneration.current,
+      request: url => getJson(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      }),
+      onProgress: ({ processed, remaining }) => {
+        setBackfillNote(target === null
+          ? text('backfillProgress', { processed, remaining })
+          : text('backfillScopedProgress', { processed, target }));
+      },
+    }).then((outcome) => {
+      if (outcome.status !== 'finished' || mine !== actionGeneration.current) return;
+      const { processed, skipped, remaining, reachedTarget, warnings } = outcome;
+      const summary = remaining <= 0 ? text('backfillDone', { processed, skipped })
+        : reachedTarget ? text('backfillScopedDone', { processed, remaining })
+        : text('backfillPartial', { processed, remaining });
       setBackfillNote([summary, ...warnings].join(' '));
       setRevision((previous) => previous + 1);
-    };
-    void run().catch((reason: unknown) => {
-      if (mine === actionGeneration.current) setError(reason instanceof Error ? reason.message : String(reason));
+    }).catch((reason: unknown) => {
+      if (mine === actionGeneration.current) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+        setBackfillNote(null);
+      }
     }).finally(() => { if (mine === actionGeneration.current) setBackfilling(false); });
   };
 
@@ -334,7 +709,10 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
     pending && currentPayload === null ? h('p', { className: 'ci-insights-message', role: 'status' }, text('loading')) : null,
     currentPayload === null ? (pending || error !== null ? null : h('p', { className: 'ci-insights-message' }, text('empty')))
       : [
-        h(InsightsKpis, { key: 'kpis', summary: summary!, locale, backfilling, onBackfill: backfill }),
+        h(InsightsKpis, { key: 'kpis', summary: summary!, locale, backfilling, onBackfill: () => { setBackfillPickerOpen(true); } }),
+        backfillPickerOpen && !backfilling ? h(InsightsBackfillPicker, {
+          key: 'backfill-picker', locale, onSelect: backfill, onCancel: () => { setBackfillPickerOpen(false); },
+        }) : null,
         h(ModeChips, { key: 'modes', modes: currentPayload.modes, locale, selectedMode: activeMode, onSelect: (key: string) => { setMode(key); } }),
         h('section', { key: 'matrix', className: 'ci-insights-panel' },
           h('div', { className: 'ci-insights-panel-head ci-insights-panel-head-row' },

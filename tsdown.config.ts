@@ -40,6 +40,9 @@ export default defineConfig([
       /^react\//,
       /^react-dom\//,
     ],
+    // Visx is browser-only visualization code; DSH's client module loader
+    // only provides the host React module graph, so bundle it into client.js.
+    noExternal: [/^@visx\//, 'classnames', /^d3-/, '@visx/point'],
     // Some bundled helpers still read NODE_ENV; DSH's browser module runtime
     // does not provide Node's `process` global, so settle it at build time.
     define: {

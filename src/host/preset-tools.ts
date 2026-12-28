@@ -1,4 +1,4 @@
-import { errorMessage, HttpError } from './errors.js';
+import { errorMessage, HttpError, redactDiagnostic } from './errors.js';
 import { displayPath, dshHome, parentDir } from './catalog.js';
 import { readConfiguredMcpServers } from './mcp-connections.js';
 import type {
@@ -112,7 +112,7 @@ async function presetAndTools(
   const presets = await agentPresets.list();
   const preset = presets.find((entry) => entry.id === presetId);
   if (preset === undefined) throw new HttpError(404, `preset "${presetId}" is not available`);
-  if (preset.broken !== undefined) throw new HttpError(409, `preset "${presetId}" is broken: ${preset.broken}`);
+  if (preset.broken !== undefined) throw new HttpError(409, `preset "${presetId}" is broken: ${redactDiagnostic(preset.broken)}`);
   try {
     const scoped = await withPresetScope(agentPresets, presetId, (scope) => toolSummaries(tools, scope));
     return { preset, tools: scoped };
@@ -246,7 +246,7 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
         ...(preset.name === undefined ? { unnamed: true } : {}),
         ...(preset.description === undefined ? {} : { description: preset.description }),
         ...(preset.broken !== undefined
-          ? { broken: preset.broken }
+          ? { broken: redactDiagnostic(preset.broken) }
           : mountError === undefined
             ? {}
             : { broken: `failed to mount: ${mountError}` }),
@@ -337,7 +337,7 @@ export function createPresetToolController(ctx: HostServices, access: ToolkitSet
       const presets = await agentPresets.list();
       const preset = presets.find((entry) => entry.id === presetId);
       if (preset === undefined) throw new HttpError(404, `preset "${presetId}" is not available`);
-      if (preset.broken !== undefined) throw new HttpError(409, `preset "${presetId}" is broken: ${preset.broken}`);
+      if (preset.broken !== undefined) throw new HttpError(409, `preset "${presetId}" is broken: ${redactDiagnostic(preset.broken)}`);
       let visible: PresetSkillRow[];
       try {
         visible = await withPresetScope(agentPresets, presetId, (scope) =>

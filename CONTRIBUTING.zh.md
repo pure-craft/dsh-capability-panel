@@ -23,11 +23,11 @@ host 半的改动需要重启 dsh;client 半在 `dsh web` 与 `pnpm dev` 同时�
 
 ## 容易踩的约定
 
-- **多语文档同权**:`README.md`、`README.zh.md`、`README.ja.md`、`README.ko.md` 四个版本同等权威。任何一版改动要同步其余三版,然后重录一致性 hash:`git hash-object README.md README.zh.md README.ja.md README.ko.md` 写进 `README.i18n.yaml`。
+- **双语文档同权**:`README.md`（中文，主文档）和 `README.en.md` 两个版本同等权威。任何一版改动要同步另一版,然后重录一致性 hash:`git hash-object README.md README.en.md` 写进 `README.i18n.yaml`。
 - **文案键对齐**:`src/client/locale.ts` 的中英字典键集合必须一致(有测试钉住)。
-- **wire 契约**:`src/contract.ts` 只有类型;`src/wire.ts` 是它的运行时守卫。新增 payload 字段要两处都改,并补 wire.spec 用例。
+- **wire 契约**:契约文件（`src/contract.ts`、`src/preset-contract.ts`、`src/cli-contract.ts`、`src/insights-contract.ts`）只有类型；对应的 `*-wire.ts` 是运行时守卫。新增 payload 字段要两边都改，并补 wire spec 用例。
 - **会话绑定**:能力开关按会话 id 隔离并持久化。绝不能让一个会话的开关串到另一个会话。
-- **不做猴子补丁**:只通过 dsh 的正式接缝扩展(`tools.restrict`、`system-prompt/assemble`、settings 命名空间、UI slots)。
+- **不做猴子补丁**:只通过 dsh 的正式接缝扩展（`tools.restrict`、`systemPrompt.context`、`Config`/`configEditor`、`storageDomain`、`webServer`、UI slots）。
 - **宿主模块保持 external**:React 和 `@deepseek-ai/*` 客户端模块在 `tsdown.config.ts` 里必须保持 external——打进包的第二个 React 会让 hooks 崩溃。
 
 ## 提交 PR

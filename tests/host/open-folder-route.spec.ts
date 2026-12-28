@@ -175,6 +175,9 @@ describe('open-folder route', () => {
       skillsList: [{ name: 'a', source: 'bundled', resourceBase: { kind: 'directory', path: '/plugin/skills/a' } }],
     });
     expect((await call(unlisted, { sessionId: 's1', source: 'path:/etc' })).status).toBe(404);
+    const privatePath = await call(unlisted, { sessionId: 's1', source: 'path:/Users/alice/secret' });
+    expect(privatePath.status).toBe(404);
+    expect(privatePath.json()).toEqual({ error: 'cannot open folder for source "path:~/secret"' });
 
     const invalidEntries = fixture({
       agent: {},

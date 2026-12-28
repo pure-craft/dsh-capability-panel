@@ -12,6 +12,7 @@ interface FixtureOptions {
   standingError?: Error | boolean;
   presetMetadata?: boolean;
   broken?: boolean;
+  brokenReason?: string;
   tools?: boolean;
   toolSchemasThrow?: boolean;
   presetMcpTool?: boolean;
@@ -57,7 +58,7 @@ function fixture(options: FixtureOptions = {}) {
       list: () => Promise.resolve([{
         id: 'alpha',
         ...(options.presetMetadata === false ? {} : { name: 'Alpha', description: 'primary' }),
-        ...(options.broken === true ? { broken: 'bad yaml' } : {}),
+        ...(options.broken === true ? { broken: options.brokenReason ?? 'bad yaml' } : {}),
       }]),
       ...(options.noAcquireScope === true
         ? {}
@@ -225,6 +226,16 @@ describe('preset tool settings', () => {
     const host = fixture({ broken: true, standingError: new Error('must not mount') });
     const payload = await host.controller.list();
     expect(payload.presets[0]).toMatchObject({ id: 'alpha', broken: 'bad yaml', skills: [], mcp: [], systemTools: [] });
+  });
+
+  it('redacts home paths in broken preset diagnostics across listing and writes', async () => {
+    const reason = 'invalid config at /Users/alice/.dsh/presets/alpha.yaml';
+    const host = fixture({ broken: true, brokenReason: reason });
+    expect((await host.controller.list()).presets[0]?.broken).toBe('invalid config at ~/.dsh/presets/alpha.yaml');
+    await expect(host.controller.set('alpha', 'bash', false))
+      .rejects.toMatchObject({ status: 409, message: 'preset "alpha" is broken: invalid config at ~/.dsh/presets/alpha.yaml' });
+    await expect(host.controller.setSkill('alpha', 'writing', false))
+      .rejects.toMatchObject({ status: 409, message: 'preset "alpha" is broken: invalid config at ~/.dsh/presets/alpha.yaml' });
   });
 
   it('classifies missing services, invalid ids/tools, reserved tools and mount failures', async () => {

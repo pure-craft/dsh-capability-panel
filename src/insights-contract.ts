@@ -81,6 +81,8 @@ export interface InsightsQuery {
   readonly scope: 'workspace' | 'global';
   readonly range?: InsightsRange;
   readonly presetId?: string;
+  /** Maximum unindexed sessions to process in one backfill request. */
+  readonly limit?: number;
 }
 
 export interface InsightsBackfillResult {

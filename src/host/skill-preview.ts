@@ -37,7 +37,7 @@ import { join } from 'node:path';
  * directory-bundle skill's instruction file is canonically
  * `<resourceBase>/SKILL.md`, so probe that one location on disk. Probing
  * rather than assuming is what keeps this safe: a provider naming its
- * file differently (the badge skill's `dsh-badge.md`) simply keeps no
+ * file differently (a skill's custom-named markdown file) simply keeps no
  * preview entry — the same absence as before, never a wrong address.
  */
 export function resolveInstructionFile(reported: string, resourceDir: string): string {

@@ -29,9 +29,9 @@ describe('resolveInstructionFile', () => {
     const dir = mkdtempSync(join(tmpdir(), 'capability-panel-skill-'));
     tempDirs.push(dir);
     // A provider naming its instruction file differently keeps no preview
-    // entry rather than a guessed wrong one (e.g. the badge skill's
-    // dsh-badge.md).
-    writeFileSync(join(dir, 'dsh-badge.md'), 'body');
+    // entry rather than a guessed wrong one (e.g. a skill's custom-named
+    // markdown file).
+    writeFileSync(join(dir, 'custom-skill.md'), 'body');
     expect(resolveInstructionFile('', dir)).toBe('');
     expect(resolveInstructionFile('', '')).toBe('');
   });

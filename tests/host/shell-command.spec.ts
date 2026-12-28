@@ -5,7 +5,7 @@ const run = (command: string) => extractShellCommands({ command });
 
 describe('shell command extraction', () => {
   it('normalizes command names and rejects invalid tokens', () => {
-    expect(normalizeCommandName('  /usr/local/bin/flash-jenkins --help  ')).toBe('flash-jenkins');
+    expect(normalizeCommandName('  /usr/local/bin/cli-alpha --help  ')).toBe('cli-alpha');
     expect(normalizeCommandName('C:\\tools\\lark-cli.exe status')).toBe('lark-cli');
     expect(normalizeCommandName('')).toBe('');
     expect(normalizeCommandName('   ')).toBe('');
@@ -28,7 +28,7 @@ describe('shell command extraction', () => {
       'cat <<A <<B',
       'lark-cli fake',
       'A',
-      'flash-jenkins fake',
+      'cli-alpha fake',
       'B',
       'echo "$(lark-cli hidden)" "a\\"b" \'c\' `date`; # git comment',
       'lark-cli docs +search 2>&1 | jq .',
@@ -40,13 +40,13 @@ describe('shell command extraction', () => {
   it('handles compound commands, control keywords, loops and wrappers', () => {
     expect(run('if true; then git status; elif false; then npm test; else sed -n 1p; fi')).toEqual(['git', 'npm', 'sed']);
     expect(run('while false; do { lark-cli a; }; done')).toEqual(['lark-cli']);
-    expect(run('for f in a b; do flash-jenkins "$f"; done; select x in a; do git; done')).toEqual(['flash-jenkins', 'git']);
+    expect(run('for f in a b; do cli-alpha "$f"; done; select x in a; do git; done')).toEqual(['cli-alpha', 'git']);
     expect(run('for f in a b')).toEqual([]);
-    expect(run('for f in a b do flash-jenkins')).toEqual(['flash-jenkins']);
+    expect(run('for f in a b do cli-alpha')).toEqual(['cli-alpha']);
     expect(run('for f in a b; echo done')).toEqual([]);
     expect(run('case $mode in a) lark-cli test;; esac')).toEqual(['lark-cli']);
-    expect(run('function helper() { flash-kit i18n; }')).toEqual(['flash-kit']);
-    expect(run('command -v lark-cli; type flash-kit; echo ok; time git status')).toEqual(['git']);
+    expect(run('function helper() { cli-beta i18n; }')).toEqual(['cli-beta']);
+    expect(run('command -v lark-cli; type cli-beta; echo ok; time git status')).toEqual(['git']);
     expect(run('FOO=1 BAR="a b" /usr/bin/env tool --flag; "quoted" arg; $CMD arg; . ./env.sh')).toEqual(['env']);
     expect(run('git status && git diff || npm test | sed -n 1p & git log')).toEqual(['git', 'npm', 'sed']);
   });

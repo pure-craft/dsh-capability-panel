@@ -7,6 +7,7 @@ import type { StatsRecord } from '../stats.js';
 import { domainFacility } from './domain.js';
 import type { DomainHandleLike, DomainTableLike } from './domain.js';
 import type { HostServices } from './types.js';
+import { redactDiagnostic } from './errors.js';
 
 export interface StatsSnapshot {
   readonly records: StatsRecord[];
@@ -97,7 +98,7 @@ export function createStatsStore(
     try {
       text = await readFile(file, 'utf8');
     } catch (error) {
-      if (!isEnoent(error)) warnings.push(`stats legacy read failed: ${String(error)}`);
+      if (!isEnoent(error)) warnings.push(`stats legacy read failed: ${redactDiagnostic(String(error))}`);
       await global.set({ migrated: true });
       return;
     }
@@ -112,7 +113,7 @@ export function createStatsStore(
         };
         await table.put(nextKey(), record);
       } catch (error) {
-        warnings.push(`stats line ${index + 1} skipped: ${String(error)}`);
+        warnings.push(`stats line ${index + 1} skipped: ${redactDiagnostic(String(error))}`);
       }
     }
     await rename(file, `${file}.migrated`).catch(() => {});
@@ -131,7 +132,7 @@ export function createStatsStore(
       seedBlocked(domain);
       return domain;
     })().catch((error: unknown) => {
-      warnings.push(`stats storage open failed: ${String(error)}`);
+      warnings.push(`stats storage open failed: ${redactDiagnostic(String(error))}`);
       return undefined;
     });
     return opening;
@@ -167,7 +168,7 @@ export function createStatsStore(
         await table.put(nextKey(), record);
         await prune(table);
       }).catch((error: unknown) => {
-        warnings.push(`stats append failed: ${String(error)}`);
+        warnings.push(`stats append failed: ${redactDiagnostic(String(error))}`);
       });
     },
     async close() {

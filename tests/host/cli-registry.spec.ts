@@ -48,16 +48,16 @@ describe('CLI registry parsing', () => {
       { command: 'invalid-presets', presets: 'bad' },
       { command: 'invalid-item', presets: ['dev', 5] },
       { command: 'empty-preset', presets: [''] },
-      { command: '/usr/bin/flash-jenkins.exe', presets: ['dev'] },
-      { command: 'flash-kit', presets: [' dev ', 'dev', 'ops'] },
+      { command: '/usr/bin/cli-alpha.exe', presets: ['dev'] },
+      { command: 'cli-beta', presets: [' dev ', 'dev', 'ops'] },
       { command: 'plain-cli' },
-      { command: 'flash-agent' },
-      { command: 'flash-agent', presets: ['qa', 'qa'] },
+      { command: 'cli-gamma' },
+      { command: 'cli-gamma', presets: ['qa', 'qa'] },
     ] }))).toEqual([
-      { name: 'flash-jenkins', presetIds: ['dev'] },
-      { name: 'flash-kit', presetIds: ['dev', 'ops'] },
+      { name: 'cli-alpha', presetIds: ['dev'] },
+      { name: 'cli-beta', presetIds: ['dev', 'ops'] },
       { name: 'plain-cli' },
-      { name: 'flash-agent', presetIds: ['qa'] },
+      { name: 'cli-gamma', presetIds: ['qa'] },
     ]);
   });
 
@@ -65,13 +65,13 @@ describe('CLI registry parsing', () => {
     const home = await temp();
     await writeFile(join(home, 'cli.json'), JSON.stringify({ version: '2.0.0', cli: [
       { command: 'lark-cli', presets: ['dev'] },
-      { command: 'flash-kit', presets: ['dev'] },
+      { command: 'cli-beta', presets: ['dev'] },
       { command: 'plain-cli' },
     ] }));
     const access = accessWith({ entries: [
       { id: '1', name: 'bad$name', usage: '', presetIds: ['x'] },
       { id: '2', name: 'lark-cli', usage: '', presetIds: ['ops'] },
-      { id: '3', name: 'flash-kit', usage: '', presetIds: ['ops', 'dev'] },
+      { id: '3', name: 'cli-beta', usage: '', presetIds: ['ops', 'dev'] },
       { id: '4', name: 'panel-cli --flag', usage: '', presetIds: [] },
       { id: '5', name: 'plain-cli', usage: '', presetIds: ['ops'] },
     ] });
@@ -80,7 +80,7 @@ describe('CLI registry parsing', () => {
     ]), access, { dshHome: home });
     expect(await source.global()).toEqual([
       { name: 'lark-cli', presetIds: ['dev', 'ops'] },
-      { name: 'flash-kit', presetIds: ['dev', 'ops'] },
+      { name: 'cli-beta', presetIds: ['dev', 'ops'] },
       { name: 'plain-cli' },
       { name: 'panel-cli', presetIds: [] },
       { name: 'wecom-cli' },

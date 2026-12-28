@@ -9,6 +9,7 @@ import { applyInsights, createInsightsDefinition, initInsights,
 import type { InsightsEvent, InsightsHeader, InsightsState, ReadableInsightsState, UsageByKind } from './insights-fold.js';
 import { createInsightsStore } from './insights-store.js';
 import type { CliRegistrySource, RegisteredCli } from './cli-registry.js';
+import { redactDiagnostic } from './errors.js';
 
 interface SessionRecord { header: InsightsHeader }
 function headerIdentity(header: InsightsHeader): string { return JSON.stringify(header); }
@@ -224,7 +225,7 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
         }
       }
     } catch (error) {
-      warnings.push(`Session ${header.id}: ${String(error)}`);
+      warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`);
     }
 
     const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
@@ -252,14 +253,14 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
           consider({ state: normalized.state, dated: normalized.dated, next: stored.next, complete: false });
         }
       }
-    } catch (error) { warnings.push(`Session ${header.id}: ${String(error)}`); }
+    } catch (error) { warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`); }
     return best ?? { dated: false, complete: false };
   }
 
   async function catalogModes(warnings: string[]): Promise<{ presets: PresetToolPayload['presets']; checked: boolean }> {
     if (catalogSource === undefined) return { presets: [], checked: false };
     try { return { presets: (await catalogSource.list()).presets, checked: true }; } catch (error) {
-      warnings.push(`Preset catalog: ${String(error)}`);
+      warnings.push(`Preset catalog: ${redactDiagnostic(String(error))}`);
       return { presets: [], checked: false };
     }
   }
@@ -275,7 +276,7 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
     const workspaceCli = new Map<string, readonly RegisteredCli[]>();
     let globalCli: readonly RegisteredCli[] | undefined;
     if (cliSource !== undefined) {
-      try { globalCli = await cliSource.global(); } catch (error) { warnings.push(`CLI registry: ${String(error)}`); }
+      try { globalCli = await cliSource.global(); } catch (error) { warnings.push(`CLI registry: ${redactDiagnostic(String(error))}`); }
     }
     async function registeredFor(header: InsightsHeader): Promise<ReadonlySet<string>> {
       const names = new Set<string>();
@@ -285,7 +286,7 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
       let local = workspaceCli.get(key);
       if (local === undefined) {
         try { local = await cliSource.workspace(header.cwd); } catch (error) {
-          warnings.push(`CLI registry for ${key}: ${String(error)}`);
+          warnings.push(`CLI registry for workspace: ${redactDiagnostic(String(error))}`);
           local = [];
         }
         workspaceCli.set(key, local);
@@ -337,9 +338,9 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
               modes[key] = { skills: prior.skills + add.skills, mcp: prior.mcp + add.mcp, tools: prior.tools + add.tools, cli: prior.cli + add.cli };
             }
           }
-        } catch (error) { complete = false; warnings.push(`Session ${header.id}: ${String(error)}`); }
+        } catch (error) { complete = false; warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`); }
       }
-    } catch (error) { complete = false; warnings.push(String(error)); }
+    } catch (error) { complete = false; warnings.push(redactDiagnostic(String(error))); }
 
     const catalog = await catalogModes(warnings);
     const catalogById = new Map(catalog.presets.map(entry => [entry.id, entry]));
@@ -414,12 +415,13 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
       const { records } = await source(query, signal);
       let budget = 2000;
       let visited = 0;
+      const maxVisited = Math.min(20, query.limit ?? 20);
       for (const { header } of records) {
         if (signal?.aborted === true || disposed) { remainingSessions++; continue; }
         const existing = await stateFor(header, warnings, 'all');
         if (existing.complete && existing.state !== undefined && existing.dated) { skippedSessions++; continue; }
         remainingSessions++;
-        if (budget <= 0 || visited >= 20) continue;
+        if (budget <= 0 || visited >= maxVisited) continue;
         visited++;
         try {
           const stat = await persistence.stat(header.id);
@@ -447,9 +449,9 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
               await store.put(header.id, { header: headerIdentity(handle.header), stateVersion: INSIGHTS_STATE_VERSION, state: cell.state, next: cell.next, revision: stat.revision, complete: true });
             }
           } finally { await handle.close(); }
-        } catch (error) { cells.delete(header.id); warnings.push(`Session ${header.id}: ${String(error)}`); }
+        } catch (error) { cells.delete(header.id); warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`); }
       }
-    } catch (error) { warnings.push(String(error)); }
+    } catch (error) { warnings.push(redactDiagnostic(String(error))); }
     finally { active = false; }
     return { processedSessions, remainingSessions, skippedSessions, warnings };
   }

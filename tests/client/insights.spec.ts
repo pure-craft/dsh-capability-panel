@@ -78,7 +78,7 @@ describe('insights dimension model', () => {
     expect(insightModeLabel('zh-CN', { presetId: 'standard', label: 'standard' })).toBe('标准模式');
     expect(insightModeLabel('zh-CN', { presetId: 'cordis', label: 'cordis' })).toBe('创造模式');
     expect(insightModeLabel('en-US', { presetId: 'chat', label: 'chat' })).toBe('Chat mode');
-    expect(insightModeLabel('zh-CN', { presetId: 'flash-main', label: '⚡ flash 主控' })).toBe('⚡ flash 主控');
+    expect(insightModeLabel('zh-CN', { presetId: 'custom-mode', label: '自定义模式' })).toBe('自定义模式');
     expect(insightModeLabel('zh-CN', { presetId: 'standard', label: 'My Standard' })).toBe('My Standard');
     expect(insightModeLabel('zh-CN', { presetId: null, label: '' })).toBe('未指定模式');
     expect(insightModeLabel('zh-CN', { presetId: 'removed', label: '' })).toBe('removed');
