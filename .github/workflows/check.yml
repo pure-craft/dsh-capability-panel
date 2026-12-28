@@ -20,16 +20,25 @@ jobs:
       - run: pnpm run check
       - run: pnpm run test:coverage
       - run: pnpm run build
-      - name: Pack and DSH 0.4 install smoke
+      - name: Pack and verify tarball
         run: |
           set -euo pipefail
           PACK_DIR="$RUNNER_TEMP/pack"
           mkdir -p "$PACK_DIR" "$RUNNER_TEMP/dsh-home"
           npm pack --pack-destination "$PACK_DIR"
           TGZ=$(ls "$PACK_DIR"/dsh-capability-panel-*.tgz)
-          tar -tzf "$TGZ" | grep -q 'package/locale/zh.json'
-          tar -tzf "$TGZ" | grep -q 'package/docs/DETAIL.md'
-          export DSH_HOME="$RUNNER_TEMP/dsh-home"
+          echo "Packed $TGZ"
+          tar -tzf "$TGZ" > "$RUNNER_TEMP/tar-list.txt"
+          grep -Fxq 'package/locale/zh.json' "$RUNNER_TEMP/tar-list.txt"
+          grep -Fxq 'package/docs/DETAIL.md' "$RUNNER_TEMP/tar-list.txt"
+          {
+            echo "TGZ=$TGZ"
+            echo "DSH_HOME=$RUNNER_TEMP/dsh-home"
+          } >> "$GITHUB_ENV"
+
+      - name: Install into DSH 0.4 smoke profile
+        run: |
+          set -euo pipefail
           npx --yes @deepseek-ai/dsh@0.4.0-rc.1 plugin --profile smoke add "$TGZ"
           npx --yes @deepseek-ai/dsh@0.4.0-rc.1 --profile smoke --dump-config > "$RUNNER_TEMP/dsh-config.yml"
           grep -q 'id: capability-panel' "$RUNNER_TEMP/dsh-config.yml"
