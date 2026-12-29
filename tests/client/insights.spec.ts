@@ -117,6 +117,10 @@ describe('insights dimension model', () => {
     ]);
     const cli = insightRows(payload, inventory, 'cli', ALL_MODES, 'most');
     expect(cli.map(row => [row.name, row.count])).toEqual([['git', 2]]);
+    expect(tools.find(row => row.name === 'used')?.modeCounts).toEqual([{ key: 'alpha', count: 2 }]);
+    expect(tools.find(row => row.name === 'historic')?.modeCounts).toEqual([{ key: 'alpha', count: 1 }]);
+    expect(tools.find(row => row.name === 'read')?.modeCounts).toEqual([{ key: 'beta', count: 1 }]);
+    expect(tools.find(row => row.name === 'zero')?.modeCounts).toBeUndefined();
     const skills = insightRows(payload, inventory, 'skills', ALL_MODES, 'unused');
     expect(skills.map(row => [row.name, row.count])).toEqual([['never', 0], ['loaded', 1]]);
     const all = insightRows(payload, inventory, 'all', ALL_MODES, 'most');
@@ -190,6 +194,8 @@ describe('insights dimension model', () => {
     expect(mixedRows.map(row => [row.name, row.count, row.removed])).toEqual([
       ['dup', 3, false], ['sticky', 2, true], ['used', 2, false], ['zero', null, false],
     ]);
+    expect(mixedRows.find(row => row.name === 'dup')?.modeCounts).toEqual([{ key: 'second', count: 2 }, { key: 'alpha', count: 1 }]);
+    expect(mixedRows.find(row => row.name === 'zero')?.modeCounts).toBeUndefined();
     expect(insightRows(mixed, null, 'tools', ALL_MODES, 'unused').map(row => row.name)).toEqual(['sticky', 'used', 'dup', 'zero']);
     const zeroFirst: InsightsPayload = { ...payload, coverage: { ...payload.coverage, complete: false }, modes: [
       mode({ presetId: 'a', inventory: { tools: ['zero'], mcp: [], skills: [], cli: null }, usage: { skills: [], mcp: [], cli: [], tools: [] } }),

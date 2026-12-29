@@ -5,12 +5,13 @@ import { localPoint } from '@visx/event';
 import { Group } from '@visx/group';
 import { scaleBand, scaleLinear } from '@visx/scale';
 import { BarStack } from '@visx/shape';
-import { CapabilitySearch, CategoryFilter } from './capability-filters.js';
+import { CapabilitySearch, CategoryFilter, FilterPicker } from './capability-filters.js';
 import type { InsightCategory, InsightMode, InsightsPayload, InsightsRange } from '../insights-contract.js';
 import { DEFAULT_INSIGHTS_RANGE, INSIGHT_CATEGORIES, insightsModeKey, isInsightsRange } from '../insights-contract.js';
 import { parseInsightsPayload } from '../insights-wire.js';
 import { getSnapshot, subscribe, refresh, setCapability } from './store.js';
 import { capabilitySwitch } from './switch.js';
+import { IconChevronDown } from './icons.js';
 import { insightsText } from './insights-locale.js';
 import {
   ALL_MODES, filterInsightRows, insightModeLabel, insightModeTotal, insightRows, insightSummary, insightTrend,
@@ -66,6 +67,45 @@ function ModeChips({ modes, locale, selectedMode, onSelect }: {
         onClick: () => { onSelect(key); },
       }, label, mode.available ? null : h('span', { className: 'ci-tag ci-tag-removed' }, text('modeRemoved')),
       h('span', { className: 'ci-mode-chip-count' }, format.format(modeTotal)));
+    }));
+}
+
+export function InsightsModeFilter({ modes, locale, selectedMode, open, onOpenChange, onSelect }: {
+  modes: readonly InsightMode[];
+  locale: string;
+  selectedMode: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSelect: (modeKey: string) => void;
+}): React.ReactElement {
+  const h = React.createElement;
+  const text = (key: string) => insightsText(locale, key);
+  const selected = selectedMode === ALL_MODES ? undefined : modes.find(mode => insightsModeKey(mode.presetId) === selectedMode);
+  const label = selected === undefined ? text('allModes') : insightModeLabel(locale, selected);
+  const removed = selected !== undefined && !selected.available;
+  const items = [
+    { id: ALL_MODES, label: text('allModes') },
+    ...modes.map(mode => ({
+      id: insightsModeKey(mode.presetId),
+      label: h('span', { className: 'ci-insights-mode-option' }, insightModeLabel(locale, mode),
+        mode.available ? null : h('span', { className: 'ci-tag ci-tag-removed' }, text('modeRemoved'))),
+    })),
+  ];
+  return h('div', { className: 'ci-insights-mode-filter', role: 'group', 'aria-label': text('mode') },
+    h(FilterPicker, {
+      open,
+      onOpenChange,
+      anchor: h('button', {
+        type: 'button', className: 'ci-insights-mode-trigger', 'aria-haspopup': 'menu', 'aria-expanded': open,
+        'aria-label': `${text('mode')}：${label}${removed ? `（${text('modeRemoved')}）` : ''}`,
+        title: removed ? text('modeRemoved') : label,
+        onClick: () => { onOpenChange(!open); },
+      }, h('span', { className: 'ci-insights-mode-value' }, label),
+      removed ? h('span', { className: 'ci-tag ci-tag-removed' }, text('modeRemoved')) : null,
+      h('span', { className: `ci-insights-mode-chevron${open ? ' ci-insights-mode-chevron-open' : ''}`, 'aria-hidden': true }, h(IconChevronDown, { size: 12 }))),
+      items,
+      selectedId: selectedMode,
+      onSelect: (key: string) => { onSelect(key); onOpenChange(false); },
     }));
 }
 
@@ -459,19 +499,21 @@ export function InsightsTrend({ trend, locale }: {
         h('span', { className: `ci-trend-dot ci-cat-bg-${category}`, 'aria-hidden': true }),
         categoryLabel(locale, category),
         h('span', { className: 'ci-trend-legend-value' }, format.format(value))))),
-    h('table', { className: 'ci-sr-only' },
-      h('caption', null, text('trendTitle')),
-      h('thead', null, h('tr', null,
-        h('th', { scope: 'col' }, text('mode')),
-        ...categories.map(category => h('th', { key: category, scope: 'col' }, categoryLabel(locale, category))),
-        h('th', { scope: 'col' }, text('total')))),
-      h('tbody', null, ...data.map(datum => h('tr', { key: datum.key },
-        h('th', { scope: 'row' }, dayFullLabel(datum.day)),
-        ...categories.map(category => h('td', { key: category }, datum[category])),
-        h('td', null, datum.total))))));
+    h('div', { className: 'ci-sr-only' },
+      h('table', null,
+        h('caption', null, text('trendTitle')),
+        h('thead', null, h('tr', null,
+          h('th', { scope: 'col' }, text('trendDate')),
+          ...categories.map(category => h('th', { key: category, scope: 'col' }, categoryLabel(locale, category))),
+          h('th', { scope: 'col' }, text('total')))),
+        h('tbody', null, ...data.map(datum => h('tr', { key: datum.key },
+          h('th', { scope: 'row' }, dayFullLabel(datum.day)),
+          ...categories.map(category => h('td', { key: category }, datum[category])),
+          h('td', null, datum.total)))))));
 }
 
 const RANKING_CHART_LIMIT = 10;
+const RANKING_PAGE_SIZE = 25;
 
 interface RankingDatum {
   readonly key: string;
@@ -492,11 +534,14 @@ function truncateSvgLabel(label: string, maxPixels: number): string {
   return result;
 }
 
-export function InsightsRanking({ rows, locale, category, renderControl }: {
+export function InsightsRanking({ rows, locale, category, renderControl, modes, hasControls, resetKey }: {
   rows: readonly InsightRow[];
   locale: string;
   category: InsightCategoryFilter;
   renderControl: (row: InsightRow) => React.ReactElement | null;
+  modes?: readonly InsightMode[];
+  hasControls?: boolean;
+  resetKey?: string;
 }): React.ReactElement | null {
   const h = React.createElement;
   const text = (key: string, params?: Record<string, string | number>) => insightsText(locale, key, params);
@@ -505,6 +550,18 @@ export function InsightsRanking({ rows, locale, category, renderControl }: {
   const svgRef = React.useRef<SVGSVGElement>(null);
   const [width, setWidth] = React.useState(720);
   const [active, setActive] = React.useState<{ index: number; x: number; y: number } | null>(null);
+  const [page, setPage] = React.useState(0);
+  const [pageDraft, setPageDraft] = React.useState('1');
+  const pageCount = Math.max(1, Math.ceil(rows.length / RANKING_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  React.useEffect(() => { setPage(0); }, [resetKey]);
+  React.useEffect(() => { if (page !== currentPage) setPage(currentPage); }, [page, currentPage]);
+  React.useEffect(() => { setPageDraft(String(currentPage + 1)); }, [currentPage]);
+  const jumpToPage = (): void => {
+    const next = Number(pageDraft);
+    if (Number.isInteger(next) && next >= 1 && next <= pageCount) setPage(next - 1);
+    else setPageDraft(String(currentPage + 1));
+  };
   React.useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas === null) return;
@@ -529,8 +586,10 @@ export function InsightsRanking({ rows, locale, category, renderControl }: {
     label: row.label,
     category: row.category,
   }));
-  const controls = rows.map(row => renderControl(row));
-  const hasControls = controls.some(control => control !== null);
+  const pageStart = currentPage * RANKING_PAGE_SIZE;
+  const pageRows = rows.slice(pageStart, pageStart + RANKING_PAGE_SIZE);
+  const controls = pageRows.map(row => renderControl(row));
+  const showControls = hasControls ?? controls.some(control => control !== null);
   const maximum = chartRows.reduce((max, datum) => Math.max(max, datum.row.count ?? 0), 0);
   const totalCount = rows.reduce((sum, row) => sum + (row.count ?? 0), 0);
   const margin = { top: 8, right: width < 520 ? 44 : 56, bottom: maximum > 0 ? 26 : 0, left: width < 520 ? 112 : Math.min(200, Math.max(156, Math.round(width * 0.23))) };
@@ -546,12 +605,29 @@ export function InsightsRanking({ rows, locale, category, renderControl }: {
   const showTooltipLeft = active !== null && active.x > width - 230;
   const visibleCategories = INSIGHT_CATEGORIES.filter(cat => chartRows.some(datum => datum.category === cat));
   const countLabel = (row: InsightRow): string => row.count === null ? text('unknown') : row.count === 0 ? text('unusedLabel') : text('count', { count: format.format(row.count) });
-  const shareValue = (row: InsightRow): string | null => row.count !== null && row.count > 0 && totalCount > 0
-    ? text('percent', { value: Math.round(row.count / totalCount * 100) }) : null;
-  const shareLabel = (row: InsightRow): string | null => shareValue(row) === null ? null : text('share', { value: Math.round((row.count ?? 0) / totalCount * 100) });
+  const sharePercent = (row: InsightRow): string | null => {
+    if (row.count === null || row.count <= 0 || totalCount <= 0) return null;
+    const percent = row.count / totalCount * 100;
+    return percent < 1 ? '<1' : String(Math.round(percent));
+  };
+  const shareValue = (row: InsightRow): string | null => {
+    const value = sharePercent(row);
+    return value === null ? null : text('percent', { value });
+  };
+  const shareLabel = (row: InsightRow): string | null => {
+    const value = sharePercent(row);
+    return value === null ? null : text('share', { value });
+  };
   const chartNote = rows.length > chartRows.length
     ? text('rankingChartTopNote', { shown: chartRows.length, total: rows.length })
     : text('rankingChartHint', { shown: chartRows.length });
+  const modeLabelByKey = new Map((modes ?? []).map(mode => [insightsModeKey(mode.presetId), insightModeLabel(locale, mode)]));
+  const breakdownFor = (row: InsightRow): { key: string; label: string; count: number }[] =>
+    (row.modeCounts ?? []).map(item => ({
+      key: item.key, count: item.count,
+      label: modeLabelByKey.get(item.key) ?? (item.key === '' ? text('unlabeledMode') : item.key),
+    }));
+  const activeBreakdown = activeRow === undefined ? [] : breakdownFor(activeRow);
 
   return h('figure', { className: 'ci-insights-chart ci-insights-ranking ci-ranking-chart' },
     h('figcaption', { className: 'ci-insights-caption' }, text('detailTitle'), category === 'all' ? '' : ` · ${categoryLabel(locale, category)}`),
@@ -643,38 +719,80 @@ export function InsightsRanking({ rows, locale, category, renderControl }: {
           h('span', { className: `ci-trend-tooltip-dot ci-cat-bg-${activeRow.category}`, 'aria-hidden': true }),
           h('span', null, categoryLabel(locale, activeRow.category)),
           activeRow.removed ? h('span', { className: 'ci-tag ci-tag-removed', title: text('removedHint') }, text('removedTag')) : null,
-          shareLabel(activeRow) === null ? null : h('span', { className: 'ci-trend-tooltip-share' }, shareLabel(activeRow))))),
+          shareLabel(activeRow) === null ? null : h('span', { className: 'ci-trend-tooltip-share' }, shareLabel(activeRow))),
+        activeBreakdown.length === 0 ? null : h('div', { className: 'ci-ranking-tooltip-modes' },
+          h('span', { className: 'ci-ranking-tooltip-modes-label' }, text('byMode')),
+          ...activeBreakdown.slice(0, 3).map(item => h('span', { key: item.key, className: 'ci-ranking-tooltip-mode' },
+            item.label, ' ', format.format(item.count))),
+          activeBreakdown.length > 3 ? h('span', { className: 'ci-ranking-tooltip-mode-more' },
+            text('moreModes', { count: activeBreakdown.length - 3 })) : null))),
     visibleCategories.length > 1 ? h('div', { className: 'ci-ranking-legend' }, ...visibleCategories.map(cat =>
       h('span', { key: cat, className: 'ci-trend-legend-item' },
         h('span', { className: `ci-trend-dot ci-cat-bg-${cat}`, 'aria-hidden': true }),
         categoryLabel(locale, cat)))) : null,
-    h('details', { className: 'ci-ranking-details', open: hasControls ? true : undefined },
+    h('details', { className: 'ci-ranking-details', open: showControls ? true : undefined },
       h('summary', { className: 'ci-ranking-details-summary' }, text('rankingDetails', { count: rows.length })),
-      h('ol', { className: 'ci-insights-list ci-ranking-detail-list', role: 'list' }, ...rows.map((row, index) => {
+      h('ol', { className: 'ci-insights-list ci-ranking-detail-list', role: 'list' }, ...pageRows.map((row, index) => {
         const hasUsage = row.count !== null && row.count > 0;
         const share = shareLabel(row);
+        const blueprint = breakdownFor(row);
         return h('li', { key: `${row.category}:${row.name}`, className: `ci-insights-row ci-ranking-detail-row ${hasUsage ? 'ci-row-used' : 'ci-row-idle'}` },
-          h('span', { className: 'ci-insights-rank', 'aria-hidden': true }, index + 1),
+          h('span', { className: 'ci-insights-rank', 'aria-hidden': true }, pageStart + index + 1),
           h('div', { className: 'ci-insights-row-main' },
             h('div', { className: 'ci-insights-row-head' },
               h('span', { className: 'ci-insights-name', title: row.name }, row.label),
               category === 'all' ? h('span', { className: 'ci-tag' }, categoryLabel(locale, row.category)) : null,
-              row.removed ? h('span', { className: 'ci-tag ci-tag-removed', title: text('removedHint') }, text('removedTag')) : null)),
+              row.removed ? h('span', { className: 'ci-tag ci-tag-removed', title: text('removedHint') }, text('removedTag')) : null,
+              blueprint.length === 1 ? h('span', {
+                className: 'ci-insights-mode-count ci-insights-mode-count-inline',
+                title: `${text('byMode')}：${blueprint[0]!.label}`,
+              }, h('span', { className: 'ci-insights-mode-count-label' }, blueprint[0]!.label),
+              h('span', { className: 'ci-insights-mode-count-value' }, format.format(blueprint[0]!.count))) : null),
+            blueprint.length <= 1 ? null : h('div', { className: 'ci-insights-row-modes' },
+              h('span', { className: 'ci-insights-row-modes-label' }, text('byMode')),
+              ...blueprint.slice(0, 4).map(item => h('span', { key: item.key, className: 'ci-insights-mode-count' },
+                h('span', { className: 'ci-insights-mode-count-label' }, item.label),
+                h('span', { className: 'ci-insights-mode-count-value' }, format.format(item.count)))),
+              blueprint.length > 4 ? h('span', { className: 'ci-insights-mode-count-more' },
+                text('moreModes', { count: blueprint.length - 4 })) : null)),
           h('div', { className: 'ci-insights-row-stats' },
             h('span', { className: 'ci-insights-count' }, countLabel(row)),
             share === null ? null : h('span', { className: 'ci-insights-share' }, share)),
           h('span', { className: 'ci-insights-row-control' }, controls[index]));
       })),
-      h('table', { className: 'ci-sr-only' },
-        h('caption', null, text('detailTitle')),
-        h('thead', null, h('tr', null,
-          h('th', { scope: 'col' }, text('category')),
-          ...chartRows.map(datum => h('th', { key: datum.key, scope: 'col' }, datum.label)),
-          h('th', { scope: 'col' }, text('total')))),
-        h('tbody', null, h('tr', null,
-          h('th', { scope: 'row' }, text('detailTitle')),
-          ...chartRows.map(datum => h('td', { key: datum.key }, countLabel(datum.row))),
-          h('td', null, format.format(totalCount)))))));
+      pageCount > 1 ? h('div', { className: 'ci-ranking-pagination', role: 'navigation', 'aria-label': text('rankingPagination') },
+        h('span', { className: 'ci-ranking-page-summary' }, text('rankingPageSummary', {
+          from: pageStart + 1, to: Math.min(rows.length, pageStart + RANKING_PAGE_SIZE),
+          total: rows.length, page: currentPage + 1, pages: pageCount,
+        })),
+        h('div', { className: 'ci-ranking-page-actions' },
+          h('span', { className: 'ci-ranking-page-jump' },
+            h('span', null, text('pageJumpLabel')),
+            h('input', {
+              type: 'number', inputMode: 'numeric', min: 1, max: pageCount, className: 'ci-ranking-page-input',
+              'aria-label': text('pageJumpAria'), value: pageDraft,
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) => { setPageDraft(event.currentTarget.value); },
+              onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+                if (event.key === 'Enter') { event.preventDefault(); jumpToPage(); }
+              },
+            }),
+            h('span', null, `/ ${pageCount} ${text('pageJumpUnit')}`),
+            h('button', { type: 'button', className: 'ci-insights-button', onClick: jumpToPage }, text('pageJumpAction'))),
+          h('button', { type: 'button', className: 'ci-insights-button', disabled: currentPage === 0,
+            onClick: () => { setPage(currentPage - 1); } }, text('previousPage')),
+          h('button', { type: 'button', className: 'ci-insights-button', disabled: currentPage === pageCount - 1,
+            onClick: () => { setPage(currentPage + 1); } }, text('nextPage')))) : null,
+      h('div', { className: 'ci-sr-only' },
+        h('table', null,
+          h('caption', null, text('detailTitle')),
+          h('thead', null, h('tr', null,
+            h('th', { scope: 'col' }, text('capabilityColumn')),
+            ...chartRows.map(datum => h('th', { key: datum.key, scope: 'col' }, datum.label)),
+            h('th', { scope: 'col' }, text('total')))),
+          h('tbody', null, h('tr', null,
+            h('th', { scope: 'row' }, text('detailTitle')),
+            ...chartRows.map(datum => h('td', { key: datum.key }, countLabel(datum.row))),
+            h('td', null, format.format(totalCount))))))));
 }
 
 export function InsightsSection(props: InsightsSectionProps): React.ReactElement {
@@ -686,6 +804,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   const effectiveScope = props.sessionId === undefined ? 'global' : scope;
   const [range, setRange] = React.useState<InsightsRange>(DEFAULT_INSIGHTS_RANGE);
   const [mode, setMode] = React.useState<string>(ALL_MODES);
+  const [modeMenuOpen, setModeMenuOpen] = React.useState(false);
   const [category, setCategory] = React.useState<InsightCategoryFilter>('all');
   const [query, setQuery] = React.useState('');
   const [order, setOrder] = React.useState<InsightOrder>('most');
@@ -702,7 +821,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   const requestUrl = insightsUrl(props.sessionId, effectiveScope, range);
   React.useEffect(() => {
     actionGeneration.current += 1;
-    setBackfilling(false); setBackfillPickerOpen(false); setBackfillNote(null);
+    setBackfilling(false); setBackfillPickerOpen(false); setBackfillNote(null); setModeMenuOpen(false);
     return () => { actionGeneration.current += 1; };
   }, [props.sessionId, scope]);
   React.useEffect(() => {
@@ -807,7 +926,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
       coverageText === null ? null : h('span', {
         className: `ci-insights-coverage${currentPayload!.coverage.complete && !currentPayload!.coverage.unknown ? '' : ' ci-insights-coverage-warn'}`,
       }, h('span', { className: 'ci-insights-coverage-dot', 'aria-hidden': true }), coverageText)),
-    currentPayload !== null && (!currentPayload.coverage.complete || currentPayload.coverage.unknown) ? h('p', { className: 'ci-settings-note ci-insights-notice', role: 'status' }, text('insufficient')) : null,
+    currentPayload !== null && (!currentPayload.coverage.complete || currentPayload.coverage.unknown) ? h('p', { className: 'ci-settings-note ci-insights-notice', role: 'status' }, text('incomplete')) : null,
     error === null ? null : h('p', { className: 'ci-insights-status ci-insights-error', role: 'alert' }, text('error'), ' ', error),
     backfillNote === null ? null : h('p', { className: 'ci-insights-status', role: 'status', 'aria-live': 'polite' }, backfillNote),
     ...(currentPayload?.warnings ?? []).map((warning, index) => h('p', { key: index, className: 'ci-insights-status', role: 'status' }, warning)),
@@ -833,27 +952,30 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
             : h(InsightsMatrix, { modes: currentPayload.modes, locale, selectedMode: activeMode, selectedCategory: category,
               onSelect: (nextMode: string, nextCategory: InsightCategoryFilter) => { setMode(nextMode); setCategory(nextCategory); } }),
           h('p', { className: 'ci-insights-note' }, text('matrixNote'))),
-        h('section', { key: 'trend', className: 'ci-insights-panel' },
-          h('div', { className: 'ci-insights-panel-head' },
-            h('h3', { className: 'ci-insights-panel-title' }, text('trendTitle')),
-            h('p', { className: 'ci-insights-message' }, text('trendHint'))),
-          h(InsightsTrend, { trend: trend!, locale })),
         h('section', { key: 'detail', className: 'ci-insights-panel' },
           h('div', { className: 'ci-insights-panel-head ci-insights-panel-head-row' },
             h('div', { className: 'ci-insights-panel-heading' },
               h('h3', { className: 'ci-insights-panel-title' }, text('detailTitle'), ' · ', activeModeLabel),
               h('p', { className: 'ci-insights-message' }, text('detailHint'))),
             activeMode !== ALL_MODES || category !== 'all' || query !== ''
-              ? h('button', { type: 'button', className: 'ci-insights-button ci-insights-reset', onClick: () => { setMode(ALL_MODES); setCategory('all'); setQuery(''); } }, text('resetFilters'))
+              ? h('button', { type: 'button', className: 'ci-insights-button ci-insights-reset', onClick: () => { setMode(ALL_MODES); setCategory('all'); setQuery(''); setModeMenuOpen(false); } }, text('resetFilters'))
               : null),
           h('div', { className: 'ci-insights-detail-toolbar' },
+            h(InsightsModeFilter, {
+              modes: currentPayload.modes, locale, selectedMode: activeMode, open: modeMenuOpen,
+              onOpenChange: setModeMenuOpen, onSelect: setMode,
+            }),
             h(CategoryFilter<InsightCategoryFilter>, { label: text('category'), value: category, options: categoryOptions, onChange: setCategory }),
             h(CategoryFilter<InsightOrder>, { label: text('order'), value: order, options: orderOptions, onChange: setOrder }),
             h(CapabilitySearch, { label: text('search'), placeholder: text('searchPlaceholder'), name: 'ci-insights-search', value: query, onChange: setQuery })),
+          h('p', { className: 'ci-settings-note' }, text(props.sessionId === undefined ? 'noSession' : 'sessionOnly')),
           category === 'cli' ? h('p', { className: 'ci-insights-note' }, text('cliRankingNote')) : null,
           rows.length === 0
             ? h('p', { className: 'ci-insights-message' }, text(allRows.length > 0 ? 'noMatch' : 'emptyNoData'))
-            : h(InsightsRanking, { rows, locale, category, renderControl: (row: InsightRow) => {
+            : h(InsightsRanking, { rows, locale, category, modes: currentPayload.modes,
+              hasControls: props.sessionId !== undefined && rows.some(row => row.control !== undefined),
+              resetKey: `${effectiveScope}:${range}:${activeMode}:${category}:${order}:${query}`,
+              renderControl: (row: InsightRow) => {
               const { control } = row;
               const { sessionId } = props;
               return control === undefined || sessionId === undefined ? null : capabilitySwitch({
@@ -861,7 +983,11 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
                 label: text(control.enabled ? 'disable' : 'enable', { name: row.label }),
                 onCheckedChange: (enabled) => { void setCapability(sessionId, control.kind, row.name, enabled); },
               });
-            } }),
-          h('p', { className: 'ci-settings-note' }, text(props.sessionId === undefined ? 'noSession' : 'sessionOnly'))),
+            } })),
+        h('section', { key: 'trend', className: 'ci-insights-panel' },
+          h('div', { className: 'ci-insights-panel-head' },
+            h('h3', { className: 'ci-insights-panel-title' }, text('trendTitle')),
+            h('p', { className: 'ci-insights-message' }, text('trendHint'))),
+          h(InsightsTrend, { trend: trend!, locale })),
       ]);
 }

@@ -16,6 +16,11 @@ export interface InsightControl {
   readonly reserved: boolean;
 }
 
+export interface InsightModeCount {
+  readonly key: string;
+  readonly count: number;
+}
+
 export interface InsightRow {
   readonly name: string;
   readonly label: string;
@@ -24,6 +29,8 @@ export interface InsightRow {
   readonly removed: boolean;
   readonly lastUsed: number | null;
   readonly control?: InsightControl;
+  /** Present on all-mode rows that have recorded calls: per-mode attribution. */
+  readonly modeCounts?: readonly InsightModeCount[];
 }
 
 export interface InsightTrendPoint {
@@ -84,26 +91,33 @@ function sortRows(rows: InsightRow[], order: InsightOrder): InsightRow[] {
   });
 }
 
-interface MergedUsage { name: string; category: InsightCategory; count: number; lastUsed: number | null; removed: boolean }
+interface MergedUsage { name: string; category: InsightCategory; count: number; lastUsed: number | null; removed: boolean; modes: Map<string, number> | undefined }
 
-function mergeUsage(target: Map<string, MergedUsage>, category: InsightCategory, usage: InsightUsage): void {
+function mergeUsage(target: Map<string, MergedUsage>, category: InsightCategory, usage: InsightUsage, modeKey?: string): void {
   const key = category + ':' + usage.name;
   const old = target.get(key);
+  const modes = modeKey !== undefined && usage.count > 0
+    ? (old?.modes ?? new Map<string, number>()) : old?.modes;
+  if (modeKey !== undefined && usage.count > 0) {
+    modes!.set(modeKey, (modes!.get(modeKey) ?? 0) + usage.count);
+  }
   if (old === undefined) {
-    target.set(key, { name: usage.name, category, count: usage.count, lastUsed: usage.lastUsed, removed: usage.removed });
+    target.set(key, { name: usage.name, category, count: usage.count, lastUsed: usage.lastUsed, removed: usage.removed, modes });
     return;
   }
   target.set(key, {
     ...old, count: old.count + usage.count,
     lastUsed: old.lastUsed === null ? usage.lastUsed : usage.lastUsed === null ? old.lastUsed : Math.max(old.lastUsed, usage.lastUsed),
-    removed: old.removed && usage.removed,
+    removed: old.removed && usage.removed, modes,
   });
 }
 
-function rowWithControl(entry: MergedUsage, count: number | null, inventory: InspectorPayload | null): InsightRow {
+function rowWithControl(entry: MergedUsage, count: number | null, inventory: InspectorPayload | null,
+  modeCounts?: readonly InsightModeCount[]): InsightRow {
   const control = controlFor(inventory, entry.category, entry.name);
   return { name: entry.name, label: entry.name, category: entry.category, count,
-    removed: entry.removed, lastUsed: entry.lastUsed, ...(control === undefined ? {} : { control }) };
+    removed: entry.removed, lastUsed: entry.lastUsed, ...(control === undefined ? {} : { control }),
+    ...(modeCounts === undefined ? {} : { modeCounts }) };
 }
 
 /** Usage is read-only. Controls always come from the current session inventory. */
@@ -116,8 +130,9 @@ export function insightRows(payload: InsightsPayload, inventory: InspectorPayloa
 
   if (modeKey === ALL_MODES) {
     for (const mode of payload.modes) {
+      const modeKey = insightsModeKey(mode.presetId);
       for (const item of categories) {
-        for (const entry of mode.usage[item]) mergeUsage(usage, item, entry);
+        for (const entry of mode.usage[item]) mergeUsage(usage, item, entry, modeKey);
       }
       if (mode.inventory === null) continue;
       for (const item of categories) {
@@ -126,7 +141,7 @@ export function insightRows(payload: InsightsPayload, inventory: InspectorPayloa
         for (const name of names) {
           const key = item + ':' + name;
           if (usage.has(key)) continue;
-          usage.set(key, { name, category: item, count: 0, lastUsed: null, removed: false });
+          usage.set(key, { name, category: item, count: 0, lastUsed: null, removed: false, modes: undefined });
         }
       }
     }
@@ -134,7 +149,10 @@ export function insightRows(payload: InsightsPayload, inventory: InspectorPayloa
       // A union inventory keeps capabilities still present in any mode alive;
       // a historical row is removed only when every mode that saw it says so.
       const used = payload.modes.some(mode => mode.usage[entry.category].some(item => item.name === entry.name));
-      rows.push(rowWithControl(entry, used ? entry.count : zero, inventory));
+      const modeCounts = entry.modes === undefined ? undefined
+        : [...entry.modes.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([key, count]) => ({ key, count }));
+      rows.push(rowWithControl(entry, used ? entry.count : zero, inventory, modeCounts));
     }
   } else {
     const mode = payload.modes.find(item => insightsModeKey(item.presetId) === modeKey);
@@ -149,7 +167,7 @@ export function insightRows(payload: InsightsPayload, inventory: InspectorPayloa
           for (const name of names) {
             const key = item + ':' + name;
             if (usage.has(key)) continue;
-            usage.set(key, { name, category: item, count: 0, lastUsed: null, removed: false });
+            usage.set(key, { name, category: item, count: 0, lastUsed: null, removed: false, modes: undefined });
           }
         }
       }

@@ -9,7 +9,7 @@ vi.mock('../../src/client/store.js', () => ({
   refresh: vi.fn(),
   setCapability: vi.fn(),
 }));
-import { InsightsBackfillDialog, InsightsKpis, InsightsMatrix, InsightsRanking, InsightsSection, InsightsTrend } from '../../src/client/insights.js';
+import { InsightsBackfillDialog, InsightsKpis, InsightsMatrix, InsightsModeFilter, InsightsRanking, InsightsSection, InsightsTrend } from '../../src/client/insights.js';
 import { DEFAULT_BACKFILL_SELECTION } from '../../src/client/insights-backfill.js';
 import type { InsightMode, InsightsPayload } from '../../src/insights-contract.js';
 import { insightTrend } from '../../src/client/insights-model.js';
@@ -115,6 +115,38 @@ describe('insights KPI actions', () => {
     expect(markup).not.toContain('ci-backfill-picker');
   });
 
+  it('offers the shared mode selector inside the detail filter toolbar', () => {
+    const modes = [mode({}), mode({ presetId: null, label: '', totals: { skills: 0, mcp: 0, tools: 0, cli: 0 } }),
+      mode({ presetId: 'legacy', label: '旧模式', available: false })];
+    const closed = renderToStaticMarkup(React.createElement(InsightsModeFilter, {
+      modes, locale: 'zh-CN', selectedMode: '__all__', open: false, onOpenChange: () => {}, onSelect: () => {},
+    }));
+    expect(closed).toContain('class="ci-insights-mode-filter"');
+    expect(closed).toContain('role="group"');
+    expect(closed).toContain('aria-label="模式"');
+    expect(closed).toContain('aria-haspopup="menu"');
+    expect(closed).toContain('aria-expanded="false"');
+    expect(closed).toContain('aria-label="模式：全部模式"');
+    expect(closed).not.toContain('role="menu"');
+    const opened = renderToStaticMarkup(React.createElement(InsightsModeFilter, {
+      modes, locale: 'zh-CN', selectedMode: 'alpha', open: true, onOpenChange: () => {}, onSelect: () => {},
+    }));
+    expect(opened).toContain('aria-expanded="true"');
+    expect(opened).toContain('aria-label="模式：标准模式"');
+    expect(opened).toContain('role="menu"');
+    expect(opened).toContain('role="menuitem"');
+    expect(opened).toMatch(/aria-checked="true"[^>]*><span[^>]*>标准模式<\/span>/);
+    expect(opened).toContain('全部模式');
+    expect(opened).toContain('未指定模式');
+    expect(opened).toContain('旧模式');
+    expect(opened).toContain('模式已移除');
+    const removed = renderToStaticMarkup(React.createElement(InsightsModeFilter, {
+      modes, locale: 'zh-CN', selectedMode: 'legacy', open: false, onOpenChange: () => {}, onSelect: () => {},
+    }));
+    expect(removed).toContain('aria-label="模式：旧模式（模式已移除）"');
+    expect(removed).toContain('模式已移除');
+  });
+
   it('disables the card action and swaps copy while backfilling', () => {
     const markup = renderToStaticMarkup(React.createElement(InsightsKpis, {
       summary, locale: 'zh-CN', backfilling: true, onBackfill: () => {},
@@ -142,6 +174,46 @@ describe('insights visual components', () => {
     expect(markup).toMatch(/aria-pressed="true"[^>]*>3<\/button>/);
     expect(markup).toContain('ci-heat-4');
     expect(markup).toContain('ci-matrix-colhead');
+  });
+
+  it('paginates long ranking details and shows per-mode attribution in all modes', () => {
+    const rows = Array.from({ length: 120 }, (_, index) => ({
+      name: `tool-${index}`, label: `Tool ${index}`, category: 'tools' as const,
+      count: 120 - index, removed: false, lastUsed: null,
+      ...(index === 0 ? { modeCounts: [{ key: 'alpha', count: 70 }, { key: 'beta', count: 50 }] }
+        : index === 1 ? { modeCounts: [{ key: 'alpha', count: 119 }] } : {}),
+    }));
+    const markup = renderToStaticMarkup(React.createElement(InsightsRanking, {
+      rows, locale: 'zh-CN', category: 'tools', renderControl: () => null,
+      modes: [mode({}), mode({ presetId: 'beta', label: 'Beta', available: false })],
+    }));
+    expect(markup).toContain('第 1–25 项，共 120 项 · 第 1 / 5 页');
+    expect(markup).toContain('aria-label="能力明细分页"');
+    expect(markup).toContain('上一页');
+    expect(markup).toContain('下一页');
+    expect(markup).toContain('aria-label="输入页码并跳转"');
+    expect(markup).toContain('跳转');
+    expect(markup).toContain('/ 5 页');
+    expect(markup).toMatch(/class="ci-insights-button" disabled=""[^>]*>上一页<\/button>/);
+    expect(markup).not.toMatch(/class="ci-insights-button" disabled=""[^>]*>下一页<\/button>/);
+    expect(markup.match(/ci-ranking-detail-row/g)).toHaveLength(25);
+    expect(markup).toContain('Tool 0');
+    expect(markup).toContain('Tool 24');
+    expect(markup).not.toContain('Tool 25');
+    expect(markup).toContain('按模式');
+    expect(markup).toContain('标准模式');
+    expect(markup).toContain('Beta');
+    expect(markup).toContain('>70<');
+    expect(markup).toContain('>50<');
+    expect(markup.match(/class="ci-insights-row-modes"/g)).toHaveLength(1);
+    expect(markup).toContain('ci-insights-mode-count-inline');
+    const tiny = renderToStaticMarkup(React.createElement(InsightsRanking, {
+      rows: [
+        { name: 'tiny', label: 'Tiny', category: 'tools' as const, count: 1, removed: false, lastUsed: null },
+        { name: 'bulk', label: 'Bulk', category: 'tools' as const, count: 199, removed: false, lastUsed: null },
+      ], locale: 'zh-CN', category: 'tools', renderControl: () => null,
+    }));
+    expect(tiny).toContain('占比 &lt;1%');
   });
 
   it('renders stacked daily trend with legend and honest empty state', () => {
