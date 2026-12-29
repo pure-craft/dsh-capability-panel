@@ -241,3 +241,43 @@ describe('MCP server source', () => {
     expect(parseInspectorPayload(noPath)?.mcp[0]?.path).toBeUndefined();
   });
 });
+
+
+describe('CLI exposure entries', () => {
+  function withField(field: string, value: unknown): unknown {
+    return { ...validPayload(), [field]: value };
+  }
+
+  it('accepts local and plugin CLI entries and preserves optional package names', () => {
+    const payload = {
+      ...validPayload(),
+      cli: [
+        { name: 'git', usage: 'git usage', source: 'local' },
+        { name: 'jira-cli', usage: 'jira usage', source: 'plugin', packageName: '@acme/dsh-jira' },
+      ],
+    };
+    expect(parseInspectorPayload(payload)).toEqual(payload);
+  });
+
+  it('omits a non-string package name without rejecting the entry', () => {
+    const payload = { ...validPayload(), cli: [{ name: 'jira-cli', usage: 'jira usage', source: 'plugin', packageName: 42 }] };
+    const parsed = parseInspectorPayload(payload);
+    expect(parsed?.cli?.[0]).toEqual({ name: 'jira-cli', usage: 'jira usage', source: 'plugin' });
+  });
+
+  it('rejects a CLI field that is not an array or contains malformed entries', () => {
+    for (const bad of [null, {}, 'cli']) {
+      expect(parseInspectorPayload(withField('cli', bad))).toBeNull();
+    }
+    for (const entry of [
+      null,
+      [],
+      { name: 'x', usage: 'u' },
+      { name: 42, usage: 'u', source: 'local' },
+      { name: 'x', usage: 42, source: 'local' },
+      { name: 'x', usage: 'u', source: 'connector' },
+    ]) {
+      expect(parseInspectorPayload(withField('cli', [entry]))).toBeNull();
+    }
+  });
+});

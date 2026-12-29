@@ -40,7 +40,7 @@ export const PANEL_CSS = [
   '.ci-filter{flex:1 1 auto;min-width:0;width:100%;height:30px;box-sizing:border-box}',
   '.ci-filter input,.ci-preset-filter input{font-size:13px}',
   '.ci-filter input::placeholder,.ci-preset-filter input::placeholder{color:var(--dsw-alias-label-tertiary,#81858c)}',
-  '.ci-popover-anchor{display:inline-flex;min-width:0}',
+  '.ci-popover-anchor{display:inline-flex;align-items:center;align-self:center;min-width:0}',
   // The panel is capped to the visual viewport, not a fixed 480px: on a phone
   // a 480px popup pushed the switch column off screen entirely, so the toggles
   // could not be tapped at all. min() keeps the desktop width and shrinks only
@@ -69,7 +69,7 @@ export const PANEL_CSS = [
   '.ci-disclosure-trigger{min-width:0;display:flex;align-items:center;gap:6px;flex:1 1 auto;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}',
   '.ci-disclosure-trigger:disabled,.ci-server-trigger:disabled{cursor:default}',
   '.ci-disclosure-trigger:hover .ci-name{color:var(--dsw-alias-label-primary,#0f1115)}',
-  '.ci-description{padding:3px 0 0 24px;line-height:18px;color:var(--dsw-alias-label-tertiary,#81858c);word-break:break-word}',
+  '.ci-description{padding:3px 0 0 24px;line-height:18px;color:var(--dsw-alias-label-tertiary,#81858c);word-break:break-word;white-space:pre-wrap}',
   '.ci-chevron{display:grid;place-items:center;width:18px;height:18px;flex:none;color:var(--dsw-alias-label-tertiary,#81858c);border-radius:4px}',
   '.ci-chevron svg{transition:transform .12s var(--ds-ease-in-out,ease)}',
   // The row-leading domain mark, laid out the way the host's own rows are: one

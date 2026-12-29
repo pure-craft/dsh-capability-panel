@@ -23,7 +23,7 @@
  * a shell). One honest mark for the whole kind beats a guess per row.
  */
 import * as React from 'react';
-import { IconCordisPlugin, IconSkill, IconSparkle } from './icons.js';
+import { IconCordisPlugin, IconSkill, IconSparkle, IconTerminal } from './icons.js';
 
 /** A skill row leads with the host's own skill glyph. */
 export function skillRowIcon(): React.ReactElement {
@@ -38,4 +38,8 @@ export function serverRowIcon(): React.ReactElement {
 /** Every tool row leads with the host's unclassified-tool glyph. */
 export function toolRowIcon(): React.ReactElement {
   return React.createElement(IconSparkle, { size: 14 });
+}
+/** A CLI exposure row leads with a terminal glyph. */
+export function cliRowIcon(): React.ReactElement {
+  return React.createElement(IconTerminal, { size: 14 });
 }

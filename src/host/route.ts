@@ -455,6 +455,7 @@ export function createRouteHandler(
         sessionId,
         sessionId === null ? EMPTY_STATE : (capabilities.state(sessionId) ?? EMPTY_STATE),
         blockedCounts,
+        { settingsAccess, pluginCli },
       );
       json(res, 200, persistNote === undefined
         ? payload

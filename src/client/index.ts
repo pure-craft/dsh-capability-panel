@@ -22,7 +22,7 @@
  * fallbacks so the panel never renders unstyled while a token is absent;
  * chips tint via color-mix on the same tokens, so dark mode stays free.
  */
-import type { McpServerEntry, SkillEntry, SkillLoadState, ToolEntry } from '../contract.js';
+import type { CliExposureEntry, McpServerEntry, SkillEntry, SkillLoadState, ToolEntry } from '../contract.js';
 import { subscribe, getSnapshot, toggle, close, refresh, reportActionError, reset, setCapability } from './store.js';
 import { filterPayload } from './filter.js';
 import { MCP_TOOL_ROOT_CLASS, ROW_HEADER_CLASS, ROW_ROOT_CLASS, resolveDisclosure } from './disclosure.js';
@@ -61,7 +61,7 @@ import {
 } from './icons.js';
 // The host glyph each kind of row leads with: skills, tools, and extension
 // servers. See row-icon.ts for the host surfaces each name comes from.
-import { serverRowIcon, skillRowIcon, toolRowIcon } from './row-icon.js';
+import { cliRowIcon, serverRowIcon, skillRowIcon, toolRowIcon } from './row-icon.js';
 
 interface SlotContext {
   readonly slots: {
@@ -403,15 +403,24 @@ export function apply(ctx: SlotContext): void {
       const skills = view === null ? [] : sortSkills(view.skills);
       const mcp = view?.mcp ?? [];
       const systemTools = view?.systemTools ?? [];
+      const cliLabel = (entry: CliExposureEntry): string =>
+        entry.source === 'plugin' ? (entry.packageName ?? t('cli.pluginProvidedTag')) : t('cli.localTag');
+      const allCli = payload?.cli ?? [];
+      const cliQuery = normalizedQuery.toLowerCase();
+      const cli = !filtering
+        ? allCli
+        : allCli.filter((entry) => [entry.name, entry.usage, cliLabel(entry)].some((field) => field.toLowerCase().includes(cliQuery)));
       const blocked = payload?.blocked ?? {};
       const totals = {
         skills: payload?.skills.length ?? 0,
+        cli: allCli.length,
         mcp: payload?.mcp.length ?? 0,
         systemTools: payload?.systemTools.length ?? 0,
       };
-      const activeKind: 'skills' | 'mcp' | 'system' = tab === 'mcp' ? 'mcp' : tab === 'system' ? 'system' : 'skills';
-      const shownTotals = { skills: skills.length, mcp: mcp.length, system: systemTools.length };
-      const totalTotals = { skills: totals.skills, mcp: totals.mcp, system: totals.systemTools };
+      const activeKind: 'skills' | 'cli' | 'mcp' | 'system' =
+        tab === 'cli' ? 'cli' : tab === 'mcp' ? 'mcp' : tab === 'system' ? 'system' : 'skills';
+      const shownTotals = { skills: skills.length, cli: cli.length, mcp: mcp.length, system: systemTools.length };
+      const totalTotals = { skills: totals.skills, cli: totals.cli, mcp: totals.mcp, system: totals.systemTools };
 
       const setOpen = (key: string, open: boolean) => {
         setExpanded((prev) => ({ ...prev, [key]: open }));
@@ -810,6 +819,18 @@ export function apply(ctx: SlotContext): void {
           tool.reserved === true ? null : switchControl('system-tool', tool.name, tool.enabled),
         ], ROW_ROOT_CLASS, undefined, toolRowIcon());
 
+      const cliRow = (entry: CliExposureEntry) =>
+        disclosureRow(
+          `cli:${entry.source}:${entry.packageName ?? ''}:${entry.name}`,
+          true,
+          entry.name,
+          entry.usage,
+          [],
+          ROW_ROOT_CLASS,
+          cliLabel(entry),
+          cliRowIcon(),
+        );
+
       const emptyNote = (text: string) =>
         h('div', { key: `empty:${text}`, style: { color: TOK.textTertiary, padding: '8px 2px' } }, text);
 
@@ -842,6 +863,7 @@ export function apply(ctx: SlotContext): void {
       // the active tab and the user can switch tabs without retyping it.
       const tabItems = [
         { value: 'skills' as const, label: `${t('tab.skills')} ${totals.skills}`, id: 'ci-panel-tab-skills', panelId: 'ci-panel-skills' },
+        { value: 'cli' as const, label: `${t('tab.cli')} ${totals.cli}`, id: 'ci-panel-tab-cli', panelId: 'ci-panel-cli' },
         { value: 'mcp' as const, label: `${t('tab.mcp')} ${totals.mcp}`, id: 'ci-panel-tab-mcp', panelId: 'ci-panel-mcp' },
         { value: 'system' as const, label: `${t('tab.system')} ${totals.systemTools}`, id: 'ci-panel-tab-system', panelId: 'ci-panel-system' },
       ] as const;
@@ -860,7 +882,14 @@ export function apply(ctx: SlotContext): void {
       const systemBody = systemTools.length === 0 && payload !== null && !snap.loading
         ? emptyNote(t(filtering ? 'empty.match' : 'empty.system'))
         : h('div', {}, ...systemTools.map(systemRow));
-      const activePanel = tab === 'skills' ? skillsBody : tab === 'mcp' ? mcpBody : systemBody;
+      const cliBody = cli.length === 0 && payload !== null && !snap.loading
+        ? emptyNote(t(filtering ? 'empty.match' : payload.cli === undefined ? 'empty.cliUnavailable' : 'empty.cli'))
+        : h('div', {},
+            ...(cli.length > 0
+              ? [h('div', { key: 'cli-hint', style: { marginBottom: '4px', color: TOK.textTertiary } }, t('cli.exposedHint'))]
+              : []),
+            ...cli.map(cliRow));
+      const activePanel = tab === 'skills' ? skillsBody : tab === 'cli' ? cliBody : tab === 'mcp' ? mcpBody : systemBody;
       const body = [
         h(
           'div',

@@ -122,7 +122,7 @@ Requires the DeepSeek Harness 0.4 web UI (`dsh web` or the desktop app, minimum 
 
 After installation, use the plugin from three places:
 
-- **The panel icon at the right of any conversation composer**: opens the current session's capability panel for skills, MCP, and tools.
+- **The panel icon at the right of any conversation composer**: opens the current session's capability panel for skills, MCP, and tools, and shows the CLI notes actually exposed to the model by the current preset (read-only).
 - **Left navigation → Capability Panel → Configuration**: manages per-preset default capabilities, CLI usage, and connector information.
 - **Left navigation → Capability Panel → Usage statistics**: opens global call statistics without a session; the **Tool insights** link at the bottom of the session panel defaults to the current workspace.
 

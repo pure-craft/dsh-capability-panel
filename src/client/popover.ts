@@ -29,18 +29,43 @@ export function AnchoredPopover(props: {
       return;
     }
     const update = (): void => {
-      const rect = anchorRef.current?.getBoundingClientRect();
+      const anchor = anchorRef.current;
+      // Measure the actual trigger button, not the wrapper: host flex layouts
+      // may stretch the wrapper while the button sits centred, which made the
+      // panel float far above the trigger.
+      const trigger = anchor?.querySelector<HTMLElement>('button') ?? anchor;
+      const rect = trigger?.getBoundingClientRect();
       if (rect === undefined) return;
       const viewportHeight = window.innerHeight;
+      // Keep the trigger's right edge when it fits; on narrow screens clamp
+      // the panel back inside the viewport instead of letting it hang off the
+      // left edge (the trigger sits inset from the composer's right edge).
+      const alignedRight = Math.max(8, window.innerWidth - rect.right);
+      const panelWidth = panelRef.current?.offsetWidth ?? 0;
+      const maxRight = Math.max(6, window.innerWidth - panelWidth - 6);
       setPosition({
-        right: Math.max(8, window.innerWidth - rect.right),
+        right: Math.min(alignedRight, maxRight),
         bottom: Math.max(8, viewportHeight - rect.top + 8),
         maxHeight: Math.max(180, Math.min(viewportHeight * 0.6, rect.top - 16)),
       });
     };
     update();
     window.addEventListener('resize', update);
-    return () => { window.removeEventListener('resize', update); };
+    window.addEventListener('scroll', update, true);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(update);
+      const anchor = anchorRef.current;
+      if (anchor !== null) {
+        observer.observe(anchor);
+        if (anchor.parentElement !== null) observer.observe(anchor.parentElement);
+      }
+    }
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
+      observer?.disconnect();
+    };
   }, [open]);
 
   React.useEffect(() => {

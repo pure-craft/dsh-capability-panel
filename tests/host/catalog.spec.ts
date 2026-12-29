@@ -724,3 +724,40 @@ describe('buildPayload MCP source with preset', () => {
     expect(presetSkill?.group).toBe('path:/presets/cordis/skills');
   });
 });
+
+
+describe('session payload CLI exposure', () => {
+  it('carries CLI documentation exposed to the session preset from settings and plugins', async () => {
+    const agent = { ctx: {} };
+    const agents = { get: () => agent };
+    const agentPresets = { composedPreset: () => 'alpha', list: () => Promise.resolve([{ id: 'alpha', name: 'Alpha' }]) };
+    const services = {
+      get(name: string) {
+        if (name === 'agents') return agents;
+        if (name === 'agentPresets') return agentPresets;
+        return undefined;
+      },
+    };
+    const settingsAccess = {
+      scope: () => ({
+        get: () => ({
+          presets: {}, presetSkills: {}, sessions: {},
+          cli: { revision: '0', entries: [{ id: 'one', name: 'local-cli', usage: 'Local usage', presetIds: ['alpha'] }] },
+        }),
+        replace: async () => {},
+      }),
+      serialize: async <T>(work: () => Promise<T>): Promise<T> => work(),
+    };
+    const pluginCli = { list: () => [{ packageName: '@acme/dsh-plugin', name: 'plugin-cli', usage: 'Plugin usage' }] };
+    const payload = await buildPayload(services as never, 's1', EMPTY_STATE, {}, { settingsAccess, pluginCli });
+    expect(payload.cli).toEqual([
+      { name: 'local-cli', usage: 'Local usage', source: 'local' },
+      { name: 'plugin-cli', usage: 'Plugin usage', source: 'plugin', packageName: '@acme/dsh-plugin' },
+    ]);
+  });
+
+  it('returns no CLI exposure for a sessionless payload', async () => {
+    const payload = await buildPayload({ get: () => undefined } as never, null, EMPTY_STATE);
+    expect(payload.cli).toEqual([]);
+  });
+});

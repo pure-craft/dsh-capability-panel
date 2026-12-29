@@ -8,6 +8,9 @@ import { visibleToolInventory } from './tool-inventory.js';
 import type { ToolSummary } from './tool-inventory.js';
 import { loadFileAddressFor, previewAddressFor, resolveInstructionFile } from './skill-preview.js';
 import { redactDiagnostic } from './errors.js';
+import { readCliExposure } from './cli.js';
+import type { PluginCliSource } from './plugin-cli.js';
+import type { ToolkitSettingsAccess } from './settings-scope.js';
 
 /** Coerce a skill summary field to a string, falling back when the runtime shape is wrong. */
 export function coerceString(value: unknown, fallback: string): string {
@@ -359,11 +362,17 @@ export function readSystemTools(
   }
 }
 
+export interface CliExposureSources {
+  readonly settingsAccess?: ToolkitSettingsAccess | undefined;
+  readonly pluginCli?: PluginCliSource | undefined;
+}
+
 export async function buildPayload(
   services: HostServices,
   sessionId: string | null,
   capabilityState: SessionCapabilityState = EMPTY_STATE,
   blocked: Record<string, number> = {},
+  cliSources: CliExposureSources = {},
 ): Promise<InspectorPayload> {
   const degraded: string[] = [];
   const disabledSkills = new Set(capabilityState.skills.keys());
@@ -376,15 +385,17 @@ export async function buildPayload(
       skills: [],
       mcp: readMcp(services, degraded, disabledServers, disabledTools),
       systemTools: readSystemTools(services, degraded, disabledSystem),
+      cli: [],
       blocked,
       ...(degraded.length > 0 ? { degraded } : {}),
     };
   }
   const agent = services.get('agents')?.get(sessionId);
+  let presetId: string | undefined;
   let presetName: string | undefined;
   const presetPath: string | undefined = undefined;
   if (agent !== undefined) {
-    const presetId = services.get('agentPresets')?.composedPreset(agent.ctx);
+    presetId = services.get('agentPresets')?.composedPreset(agent.ctx);
     try {
       // DSH 0.4 roster rows carry no filesystem path; the preset's skill
       // roster is read through its scoped registry instead.
@@ -414,6 +425,7 @@ export async function buildPayload(
       new Map([...capabilityState.mcpServers].map(([server, mask]) => [server, mask.names])),
     ),
     systemTools: readSystemTools(services, degraded, disabledSystem, agent),
+    cli: readCliExposure(cliSources.settingsAccess, cliSources.pluginCli, presetId, degraded),
     blocked,
     ...(degraded.length > 0 ? { degraded } : {}),
   };

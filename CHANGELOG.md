@@ -6,6 +6,16 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
+## [Unreleased]
+
+### Added
+
+- 会话能力面板新增 CLI 标签，按当前预设只读展示实际暴露给模型的 CLI 说明与来源（本地或插件包），支持搜索和展开查看用法。
+
+### Fixed
+
+- 修复会话能力面板弹窗在宿主 flex 布局下向上偏移、远离触发按钮的问题；弹窗现在会跟随触发按钮布局变化，并在窄屏下限制在视口内。
+
 ## [1.7.0] - 2026-12-29
 
 ### Changed

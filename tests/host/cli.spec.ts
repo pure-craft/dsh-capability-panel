@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CLI_CONNECTORS_PATH, CLI_MAX_DOCUMENT_BYTES, CLI_MAX_USAGE, CLI_PATH, CLI_PLUGINS_PATH } from '../../src/cli-contract.js';
 import { decodeCliDocument } from '../../src/cli-wire.js';
-import { createCliRegistry, registerCliPrompt } from '../../src/host/cli.js';
+import { createCliRegistry, exposedCliDocumentation, readCliExposure, registerCliPrompt } from '../../src/host/cli.js';
 import { createRouteHandler } from '../../src/host/route.js';
 import { createToolkitSettingsAccess } from '../../src/host/settings-scope.js';
 import type { PluginCliSource } from '../../src/host/plugin-cli.js';
 import type { HostServices, ScopedSystemPrompt, ToolkitSettings } from '../../src/host/types.js';
+import type { ToolkitSettingsAccess } from '../../src/host/settings-scope.js';
 
 const cli = { revision: '0', entries: [{ id: 'one', name: 'Custom CLI', usage: '参数 {{literal}}', presetIds: ['alpha'] }] };
 
@@ -278,5 +279,72 @@ describe('CLI registry host', () => {
     const presets = override('agentPresets');
     expect(entry.text({ scope: host.agent, session: host.session })).toBe('');
     presets.mockRestore();
+  });
+});
+
+
+describe('CLI exposure resolution', () => {
+  const localEntries = [
+    { id: 'one', name: 'local-one', usage: 'Local usage', presetIds: ['alpha'] },
+    { id: 'two', name: 'local-two', usage: 'Local other usage', presetIds: ['beta'] },
+  ];
+  const pluginCli: PluginCliSource = {
+    list: () => [
+      { packageName: '@acme/a', name: 'local-one', usage: 'Plugin shadow' },
+      { packageName: '@acme/a', name: 'all-cli', usage: 'All usage' },
+      { packageName: '@acme/a', name: 'beta-cli', usage: 'Beta usage', presetIds: ['beta'] },
+      { packageName: '@acme/a', name: 'alpha-cli', usage: 'Alpha usage', presetIds: ['alpha'] },
+    ],
+  };
+
+  it('resolves local and plugin entries for a preset with local-shadow and preset filters', () => {
+    expect(exposedCliDocumentation([], undefined, undefined)).toEqual([]);
+    expect(exposedCliDocumentation(localEntries, pluginCli, 'alpha')).toEqual([
+      { name: 'local-one', usage: 'Local usage', source: 'local' },
+      { name: 'all-cli', usage: 'All usage', source: 'plugin', packageName: '@acme/a' },
+      { name: 'alpha-cli', usage: 'Alpha usage', source: 'plugin', packageName: '@acme/a' },
+    ]);
+    expect(exposedCliDocumentation(localEntries, pluginCli, 'beta')).toEqual([
+      { name: 'local-two', usage: 'Local other usage', source: 'local' },
+      { name: 'all-cli', usage: 'All usage', source: 'plugin', packageName: '@acme/a' },
+      { name: 'beta-cli', usage: 'Beta usage', source: 'plugin', packageName: '@acme/a' },
+    ]);
+  });
+
+  it('reads exposure from live settings and degrades when settings are absent or throwing', () => {
+    const serialize = async <T>(work: () => Promise<T>): Promise<T> => work();
+    expect(readCliExposure(undefined, pluginCli, undefined, [])).toEqual([]);
+    expect(readCliExposure(undefined, pluginCli, 'alpha', [])).toEqual([
+      { name: 'local-one', usage: 'Plugin shadow', source: 'plugin', packageName: '@acme/a' },
+      { name: 'all-cli', usage: 'All usage', source: 'plugin', packageName: '@acme/a' },
+      { name: 'alpha-cli', usage: 'Alpha usage', source: 'plugin', packageName: '@acme/a' },
+    ]);
+    const noScope: ToolkitSettingsAccess = { scope: () => undefined, serialize };
+    expect(readCliExposure(noScope, undefined, 'alpha', [])).toEqual([]);
+    const noCli: ToolkitSettingsAccess = {
+      scope: () => ({
+        get: () => ({ presets: {}, presetSkills: {}, sessions: {} }),
+        replace: async () => {},
+      }),
+      serialize,
+    };
+    expect(readCliExposure(noCli, pluginCli, 'alpha', [])).toHaveLength(3);
+    const withCli: ToolkitSettingsAccess = {
+      scope: () => ({
+        get: () => ({ presets: {}, presetSkills: {}, sessions: {}, cli: { revision: '0', entries: localEntries } }),
+        replace: async () => {},
+      }),
+      serialize,
+    };
+    expect(readCliExposure(withCli, undefined, 'alpha', [])).toEqual([
+      { name: 'local-one', usage: 'Local usage', source: 'local' },
+    ]);
+    const degraded: string[] = [];
+    const failError: ToolkitSettingsAccess = { scope: () => { throw new Error('boom'); }, serialize };
+    expect(readCliExposure(failError, pluginCli, 'alpha', degraded)).toEqual([]);
+    expect(degraded[0]).toContain('boom');
+    const failString: ToolkitSettingsAccess = { scope: () => { throw 'nope'; }, serialize };
+    expect(readCliExposure(failString, pluginCli, 'alpha', degraded)).toEqual([]);
+    expect(degraded[1]).toContain('nope');
   });
 });

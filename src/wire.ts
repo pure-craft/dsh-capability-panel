@@ -7,7 +7,7 @@
  * skew (client hot-reloads, host needs a restart) is exactly when shapes
  * diverge, and a rejected payload must read as an error, not as "no skills".
  */
-import type { InspectorPayload, McpServerEntry, McpToolEntry, SkillEntry, ToolEntry } from './contract.js';
+import type { CliExposureEntry, InspectorPayload, McpServerEntry, McpToolEntry, SkillEntry, ToolEntry } from './contract.js';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -77,6 +77,19 @@ function parseMcpServerEntry(value: unknown): McpServerEntry | null {
   };
 }
 
+function parseCliExposureEntry(value: unknown): CliExposureEntry | null {
+  if (!isRecord(value) || typeof value['name'] !== 'string' || typeof value['usage'] !== 'string') return null;
+  const source = value['source'];
+  if (source !== 'local' && source !== 'plugin') return null;
+  const packageName = optString(value['packageName']);
+  return {
+    name: value['name'],
+    usage: value['usage'],
+    source,
+    ...(packageName === undefined ? {} : { packageName }),
+  };
+}
+
 function parseBlocked(value: unknown): Record<string, number> | null {
   if (!isRecord(value)) return null;
   const out: Record<string, number> = {};
@@ -115,6 +128,17 @@ export function parseInspectorPayload(value: unknown): InspectorPayload | null {
   }
   const blocked = parseBlocked(value['blocked']);
   if (blocked === null) return null;
+  const cliRaw = value['cli'];
+  let cli: CliExposureEntry[] | undefined;
+  if (cliRaw !== undefined) {
+    if (!Array.isArray(cliRaw)) return null;
+    cli = [];
+    for (const item of cliRaw) {
+      const parsed = parseCliExposureEntry(item);
+      if (parsed === null) return null;
+      cli.push(parsed);
+    }
+  }
   const degradedRaw = value['degraded'];
   let degraded: string[] | undefined;
   if (degradedRaw !== undefined) {
@@ -126,6 +150,7 @@ export function parseInspectorPayload(value: unknown): InspectorPayload | null {
     skills,
     mcp,
     systemTools,
+    ...(cli === undefined ? {} : { cli }),
     blocked,
     ...(degraded === undefined ? {} : { degraded }),
   };

@@ -141,6 +141,16 @@ export interface McpServerEntry {
   readonly reconnectable?: boolean;
 }
 
+/** One CLI usage entry actually exposed to the current preset's agent prompt. */
+export interface CliExposureEntry {
+  readonly name: string;
+  readonly usage: string;
+  /** Local registry entry, or a runtime declaration from another plugin. */
+  readonly source: 'local' | 'plugin';
+  /** Registering plugin package, set for source="plugin". */
+  readonly packageName?: string;
+}
+
 export interface InspectorPayload {
   readonly sessionId: string | null;
   readonly skills: readonly SkillEntry[];
@@ -150,6 +160,12 @@ export interface InspectorPayload {
    * session-scoped switch.
    */
   readonly systemTools: readonly ToolEntry[];
+  /**
+   * CLI documentation exposed to this session's preset (local registry entries
+   * enabled for the preset plus matching plugin declarations). Read-only in
+   * the session panel: CLI exposure is configured per preset.
+   */
+  readonly cli?: readonly CliExposureEntry[];
   /**
    * Post-disable blocked-attempt counts keyed by capability name (skill name
    * or full MCP tool name), aggregated from the plugin's JSONL stats log. A

@@ -21,6 +21,7 @@ describe('local SVG icons', () => {
       'IconSkill',
       'IconSliders',
       'IconSparkle',
+      'IconTerminal',
       'IconTriangleRight',
     ]));
   });

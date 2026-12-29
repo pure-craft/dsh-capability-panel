@@ -79,6 +79,10 @@ export const IconSliders = makeIcon('IconSliders', [
 export const IconSparkle = makeIcon('IconSparkle', [
   path('p', 'M8 2.5l1.1 3.9L13 8l-3.9 1.6L8 13.5l-1.1-3.9L3 8l3.9-1.6L8 2.5z'),
 ]);
+export const IconTerminal = makeIcon('IconTerminal', [
+  path('p', 'M3 4.5L7 8l-4 3.5'),
+  line('l', 8, 11.5, 13, 11.5),
+]);
 export const IconTriangleRight = makeIcon('IconTriangleRight', [
   path('p', 'M5.5 3.5L12 8l-6.5 4.5v-9z'),
 ]);

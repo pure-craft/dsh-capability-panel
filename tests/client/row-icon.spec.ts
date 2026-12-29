@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { IconCordisPlugin, IconSkill, IconSparkle } from '../../src/client/icons.js';
-import { serverRowIcon, skillRowIcon, toolRowIcon } from '../../src/client/row-icon.js';
+import { IconCordisPlugin, IconSkill, IconSparkle, IconTerminal } from '../../src/client/icons.js';
+import { cliRowIcon, serverRowIcon, skillRowIcon, toolRowIcon } from '../../src/client/row-icon.js';
 
 /**
  * A row's leading mark is a host icon, and which host icon it is cannot be read
@@ -22,10 +22,11 @@ describe('row icons', () => {
     expect(iconOf(skillRowIcon())).toBe(IconSkill);
     expect(iconOf(serverRowIcon())).toBe(IconCordisPlugin);
     expect(iconOf(toolRowIcon())).toBe(IconSparkle);
+    expect(iconOf(cliRowIcon())).toBe(IconTerminal);
   });
 
   it('renders every glyph at the host rows\u2019 14px', () => {
-    for (const element of [skillRowIcon(), serverRowIcon(), toolRowIcon()]) {
+    for (const element of [skillRowIcon(), serverRowIcon(), toolRowIcon(), cliRowIcon()]) {
       expect((element.props as { size?: number }).size).toBe(14);
     }
   });
