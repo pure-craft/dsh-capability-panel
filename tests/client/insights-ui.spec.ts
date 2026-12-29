@@ -115,6 +115,22 @@ describe('insights KPI actions', () => {
     expect(markup).not.toContain('ci-backfill-picker');
   });
 
+  it('shows backfill progress and interrupt warning inside the dialog while running', () => {
+    const markup = renderToStaticMarkup(React.createElement(InsightsBackfillDialog, {
+      locale: 'zh-CN', modes: [mode({})], initial: DEFAULT_BACKFILL_SELECTION,
+      backfilling: true, progress: '已补录 4 个会话，所选范围内剩余 812 个…',
+      onStart: () => {}, onCancel: () => {},
+    }));
+    expect(markup).toContain('aria-busy="true"');
+    expect(markup).toContain('正在补录历史会话');
+    expect(markup).toContain('已补录 4 个会话，所选范围内剩余 812 个…');
+    expect(markup).toContain('补录进行中，请耐心等待。关闭弹窗或退出将中断本次补录。');
+    expect(markup).toContain('中断补录');
+    expect(markup).toContain('class="ci-backfill-spinner"');
+    expect(markup).not.toContain('开始补录');
+    expect(markup).not.toContain('会话创建时间');
+  });
+
   it('offers the shared mode selector inside the detail filter toolbar', () => {
     const modes = [mode({}), mode({ presetId: null, label: '', totals: { skills: 0, mcp: 0, tools: 0, cli: 0 } }),
       mode({ presetId: 'legacy', label: '旧模式', available: false })];

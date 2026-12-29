@@ -6,6 +6,12 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
+## [1.8.2] - 2026-12-29
+
+### Changed
+
+- 补录历史会话的进度与提示改为在弹窗内展示，并明确告知关闭或退出会中断本次补录；运行中不再在主页面显示 loading 条，中断后会刷新已处理进度并给出提示。
+
 ## [1.8.1] - 2026-12-29
 
 ### Fixed

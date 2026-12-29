@@ -143,11 +143,13 @@ export interface InsightsBackfillDialogProps {
   readonly locale: string;
   readonly modes: readonly InsightMode[];
   readonly initial: BackfillSelection;
+  readonly backfilling?: boolean;
+  readonly progress?: string | null;
   readonly onStart: (selection: BackfillSelection) => void;
   readonly onCancel: () => void;
 }
 
-export function InsightsBackfillDialog({ locale, modes, initial, onStart, onCancel }: InsightsBackfillDialogProps): React.ReactElement {
+export function InsightsBackfillDialog({ locale, modes, initial, backfilling = false, progress = null, onStart, onCancel }: InsightsBackfillDialogProps): React.ReactElement {
   const h = React.createElement;
   const text = (key: string, params?: Record<string, string | number>) => insightsText(locale, key, params);
   const [days, setDays] = React.useState<BackfillSelection['days']>(initial.days);
@@ -189,6 +191,10 @@ export function InsightsBackfillDialog({ locale, modes, initial, onStart, onCanc
       previous?.focus({ preventScroll: true });
     };
   }, []);
+
+  React.useEffect(() => {
+    if (backfilling) dialogRef.current?.focus({ preventScroll: true });
+  }, [backfilling]);
 
   const timeOptions: ReadonlyArray<{ value: BackfillSelection['days']; label: string }> = [
     { value: 7, label: text('backfillTime7d') },
@@ -232,31 +238,45 @@ export function InsightsBackfillDialog({ locale, modes, initial, onStart, onCanc
         }, option.label))));
   };
 
+  const progressBlock = h('div', {
+    className: 'ci-backfill-progress', role: 'status', 'aria-live': 'polite', 'aria-busy': true,
+  },
+  h('span', { className: 'ci-backfill-spinner', 'aria-hidden': true }),
+  h('div', { className: 'ci-backfill-progress-body' },
+    h('p', { className: 'ci-backfill-progress-note' }, progress ?? text('backfillLoading')),
+    h('p', { className: 'ci-backfill-warning' }, text('backfillInterruptWarning'))));
+
   const content = h('div', {
     className: 'ci-backfill-backdrop',
     onMouseDown: (event: React.MouseEvent<HTMLDivElement>) => { if (event.target === event.currentTarget) onCancel(); },
   }, h('div', {
     ref: dialogRef, className: 'ci-backfill-dialog', role: 'dialog', 'aria-modal': true,
-    'aria-labelledby': titleId, tabIndex: -1,
+    'aria-busy': backfilling, 'aria-labelledby': titleId, tabIndex: -1,
   },
   h('div', { className: 'ci-backfill-head' },
     h('div', null,
-      h('h3', { id: titleId, className: 'ci-backfill-title' }, text('backfillDialogTitle')),
-      h('p', { className: 'ci-backfill-subtitle' }, text('backfillDialogHint'))),
+      h('h3', { id: titleId, className: 'ci-backfill-title' }, text(backfilling ? 'backfillDialogBusyTitle' : 'backfillDialogTitle')),
+      backfilling ? null : h('p', { className: 'ci-backfill-subtitle' }, text('backfillDialogHint'))),
     h('button', { type: 'button', className: 'ci-backfill-close', 'aria-label': text('close'), title: text('close'), onClick: onCancel }, '×')),
-  group('time', 'backfillTimeLabel', 'backfillTimeHint', timeOptions, days, value => { setDays(value as BackfillSelection['days']); }),
-  group('sessions', 'backfillSessionsLabel', 'backfillSessionsHint', sessionOptions, sessions, value => { setSessions(value as BackfillSelection['sessions']); }),
-  group('mode', 'backfillModeLabel', null, presetOptions, presetId, value => { setPresetId(value as string | null); }),
-  group('limit', 'backfillLimitLabel', 'backfillLimitHint', limitOptions, limit, value => { setLimit(value as number | null); }),
-  h('p', { className: 'ci-backfill-summary', role: 'note' }, text('backfillSelectionSummary', {
-    time: timeLabel, sessions: sessionLabel, mode: presetLabel, limit: limitLabel,
-  })),
-  h('div', { className: 'ci-backfill-actions' },
-    h('button', { type: 'button', className: 'ci-insights-button', onClick: onCancel }, text('cancel')),
-    h('button', {
-      type: 'button', className: 'ci-insights-button ci-insights-button-primary ci-backfill-primary',
-      onClick: () => { onStart({ days, sessions, presetId, limit }); },
-    }, text('backfillStart')))));
+  ...(backfilling ? [
+    progressBlock,
+    h('div', { className: 'ci-backfill-actions' },
+      h('button', { type: 'button', className: 'ci-insights-button', onClick: onCancel }, text('backfillStop'))),
+  ] : [
+    group('time', 'backfillTimeLabel', 'backfillTimeHint', timeOptions, days, value => { setDays(value as BackfillSelection['days']); }),
+    group('sessions', 'backfillSessionsLabel', 'backfillSessionsHint', sessionOptions, sessions, value => { setSessions(value as BackfillSelection['sessions']); }),
+    group('mode', 'backfillModeLabel', null, presetOptions, presetId, value => { setPresetId(value as string | null); }),
+    group('limit', 'backfillLimitLabel', 'backfillLimitHint', limitOptions, limit, value => { setLimit(value as number | null); }),
+    h('p', { className: 'ci-backfill-summary', role: 'note' }, text('backfillSelectionSummary', {
+      time: timeLabel, sessions: sessionLabel, mode: presetLabel, limit: limitLabel,
+    })),
+    h('div', { className: 'ci-backfill-actions' },
+      h('button', { type: 'button', className: 'ci-insights-button', onClick: onCancel }, text('cancel')),
+      h('button', {
+        type: 'button', className: 'ci-insights-button ci-insights-button-primary ci-backfill-primary',
+        onClick: () => { onStart({ days, sessions, presetId, limit }); },
+      }, text('backfillStart'))),
+  ])));
 
   if (typeof document === 'undefined') return content;
   return ReactDOM.createPortal(content, document.body);
@@ -842,10 +862,10 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   React.useEffect(() => { if (props.sessionId !== undefined) void refresh(props.sessionId); }, [props.sessionId]);
 
   const backfill = (selection: BackfillSelection) => {
-    const mine = actionGeneration.current;
+    const mine = ++actionGeneration.current;
     const target = selection.limit;
     setBackfillSelection(selection);
-    setBackfillPickerOpen(false);
+    setBackfillPickerOpen(true);
     setBackfilling(true); setError(null);
     setBackfillNote(target === null ? text('backfillLoading') : text('backfillScopedLoading', { count: target }));
     const base = insightsBackfillUrl(props.sessionId, effectiveScope, selection);
@@ -868,13 +888,25 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
         : reachedTarget ? text('backfillScopedDone', { processed, remaining })
         : text('backfillPartial', { processed, remaining });
       setBackfillNote([summary, ...warnings].join(' '));
+      setBackfillPickerOpen(false);
       setRevision((previous) => previous + 1);
     }).catch((reason: unknown) => {
       if (mine === actionGeneration.current) {
         setError(reason instanceof Error ? reason.message : String(reason));
         setBackfillNote(null);
+        setBackfillPickerOpen(false);
       }
     }).finally(() => { if (mine === actionGeneration.current) setBackfilling(false); });
+  };
+
+  const closeBackfillDialog = () => {
+    if (backfilling) {
+      actionGeneration.current += 1;
+      setBackfilling(false);
+      setBackfillNote(text('backfillInterrupted'));
+      setRevision((previous) => previous + 1);
+    }
+    setBackfillPickerOpen(false);
   };
 
   const inventory = props.sessionId !== undefined && session.payload?.sessionId === props.sessionId ? session.payload : null;
@@ -928,15 +960,16 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
       }, h('span', { className: 'ci-insights-coverage-dot', 'aria-hidden': true }), coverageText)),
     currentPayload !== null && (!currentPayload.coverage.complete || currentPayload.coverage.unknown) ? h('p', { className: 'ci-settings-note ci-insights-notice', role: 'status' }, text('incomplete')) : null,
     error === null ? null : h('p', { className: 'ci-insights-status ci-insights-error', role: 'alert' }, text('error'), ' ', error),
-    backfillNote === null ? null : h('p', { className: 'ci-insights-status', role: 'status', 'aria-live': 'polite' }, backfillNote),
+    backfillNote === null || backfillPickerOpen ? null : h('p', { className: 'ci-insights-status', role: 'status', 'aria-live': 'polite' }, backfillNote),
     ...(currentPayload?.warnings ?? []).map((warning, index) => h('p', { key: index, className: 'ci-insights-status', role: 'status' }, warning)),
     pending && currentPayload === null ? h('p', { className: 'ci-insights-message', role: 'status' }, text('loading')) : null,
     currentPayload === null ? (pending || error !== null ? null : h('p', { className: 'ci-insights-message' }, text('empty')))
       : [
-        h(InsightsKpis, { key: 'kpis', summary: summary!, locale, backfilling, onBackfill: () => { setBackfillPickerOpen(true); } }),
-        backfillPickerOpen && !backfilling ? h(InsightsBackfillDialog, {
+        h(InsightsKpis, { key: 'kpis', summary: summary!, locale, backfilling, onBackfill: () => { setBackfillNote(null); setBackfillPickerOpen(true); } }),
+        backfillPickerOpen ? h(InsightsBackfillDialog, {
           key: 'backfill-picker', locale, modes: currentPayload.modes, initial: backfillSelection,
-          onStart: backfill, onCancel: () => { setBackfillPickerOpen(false); },
+          backfilling, progress: backfillNote,
+          onStart: backfill, onCancel: closeBackfillDialog,
         }) : null,
         h(ModeChips, { key: 'modes', modes: currentPayload.modes, locale, selectedMode: activeMode, onSelect: (key: string) => { setMode(key); } }),
         h('section', { key: 'matrix', className: 'ci-insights-panel' },

@@ -74,6 +74,13 @@ export const INSIGHTS_CSS = [
   '.ci-backfill-option[aria-pressed="true"]{border-color:rgba(65,118,230,.55);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 55%,transparent);background:rgba(65,118,230,.12);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 14%,transparent);color:var(--dsw-alias-state-business-primary,#4176e6);font-weight:600}',
   '.ci-backfill-summary{margin:0;padding:9px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform,rgba(38,49,72,.04));font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#61666b);overflow-wrap:anywhere}',
   '.ci-backfill-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-width:0}',
+  '.ci-backfill-progress{display:flex;align-items:flex-start;gap:12px;min-width:0;padding:14px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:12px;background:var(--dsw-alias-bg-module-platform,rgba(38,49,72,.04))}',
+  '.ci-backfill-spinner{flex:none;width:18px;height:18px;margin-top:1px;border:2px solid var(--dsw-alias-border-l3,rgba(0,0,0,.16));border-top-color:var(--dsw-alias-state-business-primary,#4176e6);border-radius:50%;animation:ci-backfill-spin .8s linear infinite}',
+  '@keyframes ci-backfill-spin{to{transform:rotate(360deg)}}',
+  '.ci-backfill-progress-body{display:flex;flex-direction:column;gap:4px;min-width:0}',
+  '.ci-backfill-progress-note{margin:0;font-size:13px;line-height:19px;font-weight:550;color:var(--dsw-alias-label-primary,#0f1115);overflow-wrap:anywhere}',
+  '.ci-backfill-warning{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-warn-primary,#b45309);overflow-wrap:anywhere}',
+  '@media (prefers-reduced-motion:reduce){.ci-backfill-spinner{animation:none}}',
   '@media (max-width:520px){.ci-backfill-dialog{padding:16px}.ci-backfill-actions{flex-direction:column-reverse;align-items:stretch}.ci-backfill-actions>button{width:100%}}',
   // Mode filter chips.
   '.ci-insights-chips{display:flex;flex-wrap:wrap;gap:6px;min-width:0}',
