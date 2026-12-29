@@ -6,6 +6,12 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
+## [1.8.1] - 2026-12-29
+
+### Fixed
+
+- 修复会话能力面板弹窗层级低于宿主输入区（composer）而被遮挡的问题，弹窗现在始终显示在输入区上方。
+
 ## [1.8.0] - 2026-12-29
 
 ### Added

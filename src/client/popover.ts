@@ -117,6 +117,9 @@ export function AnchoredPopover(props: {
               right: position?.right ?? 8,
               bottom: position?.bottom ?? 8,
               maxHeight: position?.maxHeight,
+              // The host composer sits in a sticky stacking context (z-index 9);
+              // keep the portal above it so the panel is not covered.
+              zIndex: 100,
               visibility: position === null ? 'hidden' : undefined,
               ...style,
             },
