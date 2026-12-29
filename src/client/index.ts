@@ -863,9 +863,9 @@ export function apply(ctx: SlotContext): void {
       // the active tab and the user can switch tabs without retyping it.
       const tabItems = [
         { value: 'skills' as const, label: `${t('tab.skills')} ${totals.skills}`, id: 'ci-panel-tab-skills', panelId: 'ci-panel-skills' },
-        { value: 'cli' as const, label: `${t('tab.cli')} ${totals.cli}`, id: 'ci-panel-tab-cli', panelId: 'ci-panel-cli' },
         { value: 'mcp' as const, label: `${t('tab.mcp')} ${totals.mcp}`, id: 'ci-panel-tab-mcp', panelId: 'ci-panel-mcp' },
         { value: 'system' as const, label: `${t('tab.system')} ${totals.systemTools}`, id: 'ci-panel-tab-system', panelId: 'ci-panel-system' },
+        { value: 'cli' as const, label: `${t('tab.cli')} ${totals.cli}`, id: 'ci-panel-tab-cli', panelId: 'ci-panel-cli' },
       ] as const;
       const skillsBody = skills.length === 0 && payload !== null && !snap.loading
         ? emptyNote(t(filtering ? 'empty.match' : 'empty.skills'))

@@ -6,11 +6,15 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
-## [Unreleased]
+## [1.8.0] - 2026-12-29
 
 ### Added
 
 - 会话能力面板新增 CLI 标签，按当前预设只读展示实际暴露给模型的 CLI 说明与来源（本地或插件包），支持搜索和展开查看用法。
+
+### Changed
+
+- 会话能力面板的标签顺序调整为技能、MCP、工具、CLI，CLI 放在最后；触发按钮的提示文案同步调整。
 
 ### Fixed
 
