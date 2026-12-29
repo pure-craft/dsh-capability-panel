@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CLI_MAX_CONNECTORS, CLI_MAX_ENTRIES, CLI_MAX_ID, CLI_MAX_NAME, CLI_MAX_PRESETS, CLI_MAX_USAGE } from '../src/cli-contract.js';
-import { decodeCliConnectors, decodeCliDocument } from '../src/cli-wire.js';
+import { decodeCliConnectors, decodeCliDocument, decodeCliPlugins, decodePluginCliEntry } from '../src/cli-wire.js';
 
 const sample = { id: 'formatter', name: ' example ', usage: 'usage\n  example input', presetIds: ['standard', 'ptc'] };
 const document = (entries: unknown = [sample], revision: unknown = 'initial') => ({ entries, revision });
@@ -45,5 +45,38 @@ describe('CLI connector wire payload', () => {
     payload(Array.from({ length: CLI_MAX_CONNECTORS + 1 }, (_, i) => ({ ...thirdParty, packageName: `@acme/c${i}` }))),
   ])('rejects invalid connector input %#', (raw) => {
     expect(() => decodeCliConnectors(raw)).toThrow();
+  });
+});
+
+describe('plugin CLI wire payload', () => {
+  const plugin = { packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Query Jira issues.', presetIds: ['dev'] };
+  const payload = (entries: unknown = [plugin]) => ({ entries });
+
+  it('decodes plugin declarations and copies preset lists', () => {
+    const decoded = decodePluginCliEntry({ ...plugin, ignored: true });
+    expect(decoded).toEqual(plugin);
+    expect(decoded.presetIds).not.toBe(plugin.presetIds);
+    expect(decodePluginCliEntry({ packageName: '@acme/plain', name: 'plain-cli', usage: 'Plain usage.' })).toEqual({
+      packageName: '@acme/plain', name: 'plain-cli', usage: 'Plain usage.',
+    });
+    expect(decodeCliPlugins(payload([plugin, { packageName: '@acme/plain', name: 'plain-cli', usage: 'Plain usage.' }]))).toHaveLength(2);
+    expect(decodeCliPlugins(payload([]))).toEqual([]);
+  });
+
+  it.each([
+    null, [], payload(null), payload([null]), payload([plugin, plugin]),
+    { packageName: '', name: 'cli', usage: 'usage' },
+    { packageName: ' @acme/pkg ', name: 'cli', usage: 'usage' },
+    { packageName: '@acme/pkg', name: ' cli ', usage: 'usage' },
+    { packageName: '@acme/pkg', name: 'bad cli', usage: 'usage' },
+    { packageName: '@acme/pkg', name: '', usage: 'usage' },
+    { packageName: '@acme/pkg', name: 'cli', usage: '' },
+    { packageName: '@acme/pkg', name: 'cli', usage: 'x'.repeat(CLI_MAX_USAGE + 1) },
+    { packageName: '@acme/pkg', name: 'cli', usage: 'usage', presetIds: ['dev', 'dev'] },
+    { packageName: '@acme/pkg', name: 'cli', usage: 'usage', presetIds: [' dev '] },
+    { packageName: '@acme/pkg', name: 'cli', usage: 'usage', presetIds: 'dev' },
+    payload(Array.from({ length: 65 }, (_, i) => ({ ...plugin, name: `cli-${i}` }))),
+  ])('rejects invalid plugin CLI input %#', (raw) => {
+    expect(() => (raw !== null && typeof raw === 'object' && 'entries' in (raw as object) ? decodeCliPlugins(raw) : decodePluginCliEntry(raw))).toThrow();
   });
 });

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CLI_CONNECTORS_PATH, CLI_MAX_DOCUMENT_BYTES, CLI_MAX_USAGE, CLI_PATH } from '../../src/cli-contract.js';
+import { CLI_CONNECTORS_PATH, CLI_MAX_DOCUMENT_BYTES, CLI_MAX_USAGE, CLI_PATH, CLI_PLUGINS_PATH } from '../../src/cli-contract.js';
 import { decodeCliDocument } from '../../src/cli-wire.js';
 import { createCliRegistry, registerCliPrompt } from '../../src/host/cli.js';
 import { createRouteHandler } from '../../src/host/route.js';
 import { createToolkitSettingsAccess } from '../../src/host/settings-scope.js';
+import type { PluginCliSource } from '../../src/host/plugin-cli.js';
 import type { HostServices, ScopedSystemPrompt, ToolkitSettings } from '../../src/host/types.js';
 
 const cli = { revision: '0', entries: [{ id: 'one', name: 'Custom CLI', usage: '参数 {{literal}}', presetIds: ['alpha'] }] };
@@ -22,7 +23,7 @@ function accountService(views: readonly { accounts: readonly AccountEntry[] }[],
   };
 }
 
-function setup(routeSettings = true, initialCli?: ToolkitSettings['cli'], connectorAccounts?: ConnectorAccountsMock) {
+function setup(routeSettings = true, initialCli?: ToolkitSettings['cli'], connectorAccounts?: ConnectorAccountsMock, pluginCli?: PluginCliSource) {
   let stored: ToolkitSettings = { presets: { alpha: ['read'] }, presetSkills: {}, sessions: {}, insightsEntry: false, ...(initialCli === undefined ? {} : { cli: initialCli }) };
   let writable = true;
   const replace = vi.fn((_entry: unknown, change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>) => {
@@ -52,7 +53,7 @@ function setup(routeSettings = true, initialCli?: ToolkitSettings['cli'], connec
     fiber: { entry: { options: { id: 'capability-panel' } } },
   } as unknown as HostServices;
   const access = createToolkitSettingsAccess(services, configRefs);
-  const handler = createRouteHandler(services, {} as never, {} as never, {}, {} as never, {} as never, undefined, routeSettings ? access : undefined);
+  const handler = createRouteHandler(services, {} as never, {} as never, {}, {} as never, {} as never, undefined, routeSettings ? access : undefined, pluginCli);
 
   async function call(method: string, chunks: (string | Buffer)[] = [], type = 'application/json', remoteAddress = '127.0.0.1', url = CLI_PATH) {
     const listeners = new Map<string, (value?: unknown) => void>();
@@ -208,6 +209,46 @@ describe('CLI registry host', () => {
     expect(host.dispose).toHaveBeenCalledOnce();
   });
 
+  it('lists plugin-provided CLIs read-only and rejects other methods', async () => {
+    const plugin = { packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Query Jira issues.', presetIds: ['alpha'] };
+    const host = setup(true, undefined, undefined, { list: () => [plugin] });
+    const response = await host.call('GET', [], undefined, undefined, CLI_PLUGINS_PATH);
+    expect(response.status).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(JSON.parse(response.text)).toEqual({ entries: [plugin] });
+    const post = await host.call('POST', ['{}'], undefined, undefined, CLI_PLUGINS_PATH);
+    expect(post.status).toBe(405);
+    expect(JSON.parse(post.text)).toEqual({ error: 'method not allowed' });
+    expect(JSON.parse((await setup().call('GET', [], undefined, undefined, CLI_PLUGINS_PATH)).text)).toEqual({ entries: [] });
+  });
+
+  it('adds plugin CLI documentation to prompts for matching presets and lets local entries win', () => {
+    const host = setup(true, { revision: '0', entries: [{ id: 'local', name: 'shared-cli', usage: 'Local shared usage', presetIds: ['alpha'] }] });
+    const pluginCli: PluginCliSource = {
+      list: () => [
+        { packageName: '@acme/dsh-jira', name: 'shared-cli', usage: 'Plugin shared usage', presetIds: ['alpha'] },
+        { packageName: '@acme/dsh-jira', name: 'all-cli', usage: 'All presets usage' },
+        { packageName: '@acme/dsh-jira', name: 'alpha-cli', usage: 'Alpha usage', presetIds: ['alpha'] },
+        { packageName: '@acme/dsh-jira', name: 'beta-cli', usage: 'Beta usage', presetIds: ['beta'] },
+      ],
+    };
+    registerCliPrompt(host.services, host.access, pluginCli);
+    const entry = host.prompt.context.mock.calls[0]![0];
+    const alpha = entry.text({ scope: host.agent, session: host.session });
+    expect(alpha).toContain('Local shared usage');
+    expect(alpha).toContain('All presets usage');
+    expect(alpha).toContain('Alpha usage');
+    expect(alpha).not.toContain('Plugin shared usage');
+    expect(alpha).not.toContain('Beta usage');
+    host.preset = 'beta';
+    const beta = entry.text({ scope: host.agent, session: host.session });
+    expect(beta).toContain('All presets usage');
+    expect(beta).toContain('Beta usage');
+    expect(beta).not.toContain('Local shared usage');
+    expect(beta).not.toContain('Plugin shared usage');
+    expect(beta).not.toContain('Alpha usage');
+  });
+
   it('degrades when services are unavailable or settings throw', async () => {
     expect((await setup(false).call('GET')).status).toBe(503);
     const host0 = setup();
@@ -215,6 +256,11 @@ describe('CLI registry host', () => {
     const registry = createCliRegistry(host0.services, noConfig);
     expect(() => registry.read()).toThrow('CLI registry settings unavailable');
     await expect(registry.write(cli)).rejects.toMatchObject({ status: 503 });
+    registerCliPrompt(host0.services, noConfig);
+    expect(host0.prompt.context.mock.calls[0]![0].text({ scope: host0.agent, session: host0.session })).toBe('');
+    const bare = setup();
+    registerCliPrompt(bare.services, bare.access, { list: () => [{ packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Jira usage' }] });
+    expect(bare.prompt.context.mock.calls[0]![0].text({ scope: bare.agent, session: bare.session })).toContain('Jira usage');
     const host = setup();
     const get = host.services.get.bind(host.services);
     const override = (absent: string) => vi.spyOn(host.services, 'get').mockImplementation((name) => name === absent ? undefined : get(name));

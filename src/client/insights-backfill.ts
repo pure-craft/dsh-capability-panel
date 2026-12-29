@@ -1,3 +1,15 @@
+export interface BackfillSelection {
+  readonly days: 7 | 30 | 90 | null;
+  readonly sessions: 'all' | 'main';
+  /** null = every mode; '' = sessions without an agent preset. */
+  readonly presetId: string | null;
+  readonly limit: number | null;
+}
+
+export const DEFAULT_BACKFILL_SELECTION: BackfillSelection = {
+  days: 30, sessions: 'all', presetId: null, limit: 20,
+};
+
 export const BACKFILL_BATCH_LIMIT = 20;
 export const BACKFILL_STALLED_LIMIT = 4;
 export const BACKFILL_MAX_ROUNDS = 500;

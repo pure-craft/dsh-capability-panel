@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readCliConnectors } from './cli.js';
+import type { PluginCliSource } from './plugin-cli.js';
 import { normalizeCommandName } from './shell-command.js';
 import type { ToolkitSettingsAccess } from './settings-scope.js';
 import type { HostServices } from './types.js';
@@ -13,7 +14,7 @@ export interface RegisteredCli {
 }
 
 export interface CliRegistrySource {
-  /** Registry entries not tied to a workspace: DSH cli.json, panel entries, connector programs. */
+  /** Registry entries not tied to a workspace: DSH cli.json, panel entries, plugin declarations, connector programs. */
   global(): Promise<readonly RegisteredCli[]>;
   /** Workspace-level `.dsh/cli.json` overrides for one session directory. */
   workspace(cwd: string | null | undefined): Promise<readonly RegisteredCli[]>;
@@ -93,6 +94,14 @@ function mergePanelEntries(target: Map<string, RegisteredCli>, access: ToolkitSe
   }
 }
 
+function mergePluginEntries(target: Map<string, RegisteredCli>, plugins: PluginCliSource | undefined): void {
+  if (plugins === undefined) return;
+  for (const entry of plugins.list()) {
+    if (target.has(entry.name)) continue;
+    target.set(entry.name, entry.presetIds === undefined ? { name: entry.name } : { name: entry.name, presetIds: [...entry.presetIds] });
+  }
+}
+
 async function mergeConnectorPrograms(target: Map<string, RegisteredCli>, ctx: HostServices): Promise<void> {
   const connectors = await readCliConnectors(ctx);
   for (const connector of connectors) {
@@ -106,7 +115,7 @@ async function mergeConnectorPrograms(target: Map<string, RegisteredCli>, ctx: H
 export function createCliRegistrySource(
   ctx: HostServices,
   access: ToolkitSettingsAccess | undefined,
-  options: { readonly dshHome?: string } = {},
+  options: { readonly dshHome?: string; readonly plugins?: PluginCliSource } = {},
 ): CliRegistrySource {
   const dshHome = options.dshHome ?? (process.env['DSH_HOME'] || join(homedir(), '.dsh'));
   return {
@@ -115,6 +124,7 @@ export function createCliRegistrySource(
       const source = await readOptional(join(dshHome, 'cli.json'));
       if (source !== undefined) for (const entry of parseCliRegistry(source)) map.set(entry.name, entry);
       mergePanelEntries(map, access);
+      mergePluginEntries(map, options.plugins);
       await mergeConnectorPrograms(map, ctx);
       return [...map.values()];
     },

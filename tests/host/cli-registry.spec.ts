@@ -87,6 +87,30 @@ describe('CLI registry parsing', () => {
     ]);
   });
 
+  it('merges plugin-provided CLIs without overriding local entries', async () => {
+    const home = await temp();
+    const source = createCliRegistrySource(
+      connectorHost(['@deepseek-ai/dsh-feishu']),
+      accessWith({ entries: [{ id: 'local', name: 'local-cli', usage: 'Local', presetIds: ['dev'] }] }),
+      {
+        dshHome: home,
+        plugins: {
+          list: () => [
+            { packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Jira', presetIds: ['dev', 'ops'] },
+            { packageName: '@acme/dsh-plain', name: 'plain-plugin-cli', usage: 'Plain' },
+            { packageName: '@acme/dsh-local', name: 'local-cli', usage: 'Should not win', presetIds: ['ops'] },
+          ],
+        },
+      },
+    );
+    expect(await source.global()).toEqual([
+      { name: 'local-cli', presetIds: ['dev'] },
+      { name: 'jira-cli', presetIds: ['dev', 'ops'] },
+      { name: 'plain-plugin-cli' },
+      { name: 'lark-cli' },
+    ]);
+  });
+
   it('keeps entries without presets and handles missing files, access and connectors', async () => {
     const home = await temp();
     await writeFile(join(home, 'cli.json'), JSON.stringify({ cli: [{ command: 'plain-cli' }] }));

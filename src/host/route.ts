@@ -1,5 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
-import { CLI_CONNECTORS_PATH, CLI_MAX_DOCUMENT_BYTES, CLI_PATH } from '../cli-contract.js';
+import { CLI_CONNECTORS_PATH, CLI_MAX_DOCUMENT_BYTES, CLI_PATH, CLI_PLUGINS_PATH } from '../cli-contract.js';
 import { decodeCliDocument } from '../cli-wire.js';
 import type { InsightsBackfillResult, InsightsPayload, InsightsQuery } from '../insights-contract.js';
 import { isInsightsRange } from '../insights-contract.js';
@@ -10,6 +10,7 @@ import { createCliRegistry, readCliConnectors } from './cli.js';
 import { errorMessage, HttpError, redactDiagnostic } from './errors.js';
 import { restartMcpServer } from './mcp-connections.js';
 import { openSourceFolder } from './open-source-folder.js';
+import type { PluginCliSource } from './plugin-cli.js';
 import type { PresetToolController } from './preset-tools.js';
 import type { SessionOverrideStore } from './session-overrides.js';
 import type { StatsStore } from './stats-store.js';
@@ -132,11 +133,20 @@ export function createRouteHandler(
   sessionOverrides: SessionOverrideStore,
   insights?: InsightsRoutes,
   settingsAccess?: ToolkitSettingsAccess,
+  pluginCli?: PluginCliSource,
 ): (req: IncomingLike, res: ServerResponseLike) => Promise<void> {
   const cliRegistry = settingsAccess === undefined ? undefined : createCliRegistry(services, settingsAccess);
   return async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://dsh.local');
+      if (url.pathname === CLI_PLUGINS_PATH) {
+        if (req.method !== 'GET') {
+          json(res, 405, { error: 'method not allowed' });
+          return;
+        }
+        json(res, 200, { entries: pluginCli?.list() ?? [] });
+        return;
+      }
       if (url.pathname === CLI_CONNECTORS_PATH) {
         if (req.method !== 'GET') {
           json(res, 405, { error: 'method not allowed' });
@@ -198,6 +208,22 @@ export function createRouteHandler(
         if (ranges.length > 1 || (range !== undefined && !isInsightsRange(range))) throw new ClientRequestError('invalid insights range');
         const sessionId = url.searchParams.get('session');
         const presetId = url.searchParams.get('preset');
+        const daysValues = url.searchParams.getAll('days');
+        const daysRaw = daysValues[0];
+        let days: number | undefined;
+        if (daysValues.length > 1) throw new ClientRequestError('invalid backfill days');
+        if (daysRaw !== undefined) {
+          if (!backfill || !/^[1-9]\d*$/.test(daysRaw)) throw new ClientRequestError('invalid backfill days');
+          const parsed = Number(daysRaw);
+          if (!Number.isSafeInteger(parsed) || parsed > 3650) throw new ClientRequestError('invalid backfill days');
+          days = parsed;
+        }
+        const sessionKinds = url.searchParams.getAll('sessionKind');
+        const sessionKindRaw = sessionKinds[0];
+        if (sessionKinds.length > 1 || (sessionKindRaw !== undefined && !backfill)
+          || (sessionKindRaw !== undefined && sessionKindRaw !== 'all' && sessionKindRaw !== 'main')) {
+          throw new ClientRequestError('invalid backfill sessionKind');
+        }
         const limitValues = url.searchParams.getAll('limit');
         const limitRaw = limitValues[0];
         let limit: number | undefined;
@@ -209,7 +235,8 @@ export function createRouteHandler(
           limit = parsed;
         }
         const query: InsightsQuery = { scope: requestedScope, ...(range === undefined ? {} : { range }),
-          ...(sessionId ? { sessionId } : {}), ...(presetId ? { presetId } : {}),
+          ...(sessionId ? { sessionId } : {}), ...(presetId === null ? {} : { presetId }),
+          ...(days === undefined ? {} : { days }), ...(sessionKindRaw === undefined ? {} : { sessionKind: sessionKindRaw }),
           ...(limit === undefined ? {} : { limit }) };
         json(res, 200, backfill ? await insights.backfill(query) : await insights.read(query));
         return;

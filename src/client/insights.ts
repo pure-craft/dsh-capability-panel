@@ -1,4 +1,5 @@
 import * as React from 'react';
+import * as ReactDOM from 'react-dom';
 import { AxisBottom, AxisLeft } from '@visx/axis';
 import { localPoint } from '@visx/event';
 import { Group } from '@visx/group';
@@ -13,9 +14,10 @@ import { capabilitySwitch } from './switch.js';
 import { insightsText } from './insights-locale.js';
 import {
   ALL_MODES, filterInsightRows, insightModeLabel, insightModeTotal, insightRows, insightSummary, insightTrend,
-  insightsUrl, resolveModeKey, type InsightCategoryFilter, type InsightOrder, type InsightRow, type InsightTrendPoint,
+  insightsBackfillUrl, insightsUrl, resolveModeKey, type InsightCategoryFilter, type InsightOrder, type InsightRow, type InsightTrendPoint,
 } from './insights-model.js';
-import { runBackfill } from './insights-backfill.js';
+import { DEFAULT_BACKFILL_SELECTION, runBackfill } from './insights-backfill.js';
+import type { BackfillSelection } from './insights-backfill.js';
 export { INSIGHTS_CSS } from './insights-styles.js';
 
 export interface InsightsSectionProps {
@@ -97,27 +99,127 @@ export function InsightsKpis({ summary, locale, backfilling, onBackfill }: {
   }));
 }
 
-export function InsightsBackfillPicker({ locale, onSelect, onCancel }: {
-  locale: string;
-  onSelect: (limit: number | null) => void;
-  onCancel: () => void;
-}): React.ReactElement {
+export interface InsightsBackfillDialogProps {
+  readonly locale: string;
+  readonly modes: readonly InsightMode[];
+  readonly initial: BackfillSelection;
+  readonly onStart: (selection: BackfillSelection) => void;
+  readonly onCancel: () => void;
+}
+
+export function InsightsBackfillDialog({ locale, modes, initial, onStart, onCancel }: InsightsBackfillDialogProps): React.ReactElement {
   const h = React.createElement;
-  const text = (key: string) => insightsText(locale, key);
-  return h('div', { className: 'ci-backfill-picker', role: 'group', 'aria-label': text('backfillRangeTitle') },
-    h('div', { className: 'ci-backfill-picker-copy' },
-      h('span', { className: 'ci-backfill-picker-title' }, text('backfillRangeTitle')),
-      h('span', { className: 'ci-backfill-picker-hint' }, text('backfillRangeHint'))),
-    h('div', { className: 'ci-backfill-picker-options' },
-      ...[20, 100].map(limit => h('button', {
-        key: `limit:${limit}`, type: 'button', className: 'ci-backfill-option',
-        onClick: () => { onSelect(limit); },
-      }, text(limit === 20 ? 'backfillRecent20' : 'backfillRecent100'))),
-      h('button', {
-        type: 'button', className: 'ci-backfill-option ci-backfill-option-all',
-        title: text('backfillRangeAllHint'), onClick: () => { onSelect(null); },
-      }, text('backfillRangeAll')),
-      h('button', { type: 'button', className: 'ci-insights-button ci-backfill-cancel', onClick: onCancel }, text('cancel'))));
+  const text = (key: string, params?: Record<string, string | number>) => insightsText(locale, key, params);
+  const [days, setDays] = React.useState<BackfillSelection['days']>(initial.days);
+  const [sessions, setSessions] = React.useState<BackfillSelection['sessions']>(initial.sessions);
+  const [presetId, setPresetId] = React.useState<string | null>(initial.presetId);
+  const [limit, setLimit] = React.useState<number | null>(initial.limit);
+  const titleId = React.useId();
+  const dialogRef = React.useRef<HTMLDivElement>(null);
+  const cancelRef = React.useRef(onCancel);
+  cancelRef.current = onCancel;
+
+  React.useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const selector = 'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    const focusables = () => dialog === null ? [] : Array.from(dialog.querySelectorAll<HTMLElement>(selector)).filter(item => !item.hidden);
+    (dialog ?? focusables()[0])?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault();
+        cancelRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || dialog === null) return;
+      const items = focusables();
+      if (items.length === 0) { event.preventDefault(); dialog.focus(); return; }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === dialog || !dialog.contains(active))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      previous?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const timeOptions: ReadonlyArray<{ value: BackfillSelection['days']; label: string }> = [
+    { value: 7, label: text('backfillTime7d') },
+    { value: 30, label: text('backfillTime30d') },
+    { value: 90, label: text('backfillTime90d') },
+    { value: null, label: text('backfillTimeAll') },
+  ];
+  const sessionOptions: ReadonlyArray<{ value: BackfillSelection['sessions']; label: string }> = [
+    { value: 'all', label: text('backfillSessionsAll') },
+    { value: 'main', label: text('backfillSessionsMain') },
+  ];
+  const presetOptions: ReadonlyArray<{ value: string | null; label: string }> = [
+    { value: null, label: text('backfillPresetAll') },
+    ...modes.map(mode => ({ value: insightsModeKey(mode.presetId), label: insightModeLabel(locale, mode) })),
+  ];
+  const limitOptions: ReadonlyArray<{ value: number | null; label: string }> = [
+    { value: 20, label: text('backfillLimitCount', { count: 20 }) },
+    { value: 100, label: text('backfillLimitCount', { count: 100 }) },
+    { value: null, label: text('backfillLimitAll') },
+  ];
+  const selectedPreset = presetId === null ? undefined : modes.find(mode => insightsModeKey(mode.presetId) === presetId);
+  const presetLabel = presetId === null ? text('backfillPresetAll')
+    : selectedPreset !== undefined ? insightModeLabel(locale, selectedPreset)
+    : presetId === '' ? text('unlabeledMode') : presetId;
+  const timeLabel = timeOptions.find(option => option.value === days)?.label ?? text('backfillTimeAll');
+  const sessionLabel = sessions === 'main' ? text('backfillSessionsMain') : text('backfillSessionsAll');
+  const limitLabel = limit === null ? text('backfillLimitAll') : text('backfillLimitCount', { count: limit });
+
+  const group = (key: string, labelKey: string, hintKey: string | null, options: ReadonlyArray<{ value: string | number | null; label: string }>,
+    selected: string | number | null, onSelect: (value: string | number | null) => void) => {
+    const groupLabelId = `${titleId}-${key}`;
+    return h('div', { key, className: 'ci-backfill-group', role: 'group', 'aria-labelledby': groupLabelId },
+      h('div', { className: 'ci-backfill-group-head' },
+        h('span', { id: groupLabelId, className: 'ci-backfill-group-label' }, text(labelKey)),
+        hintKey === null ? null : h('span', { className: 'ci-backfill-group-hint' }, text(hintKey))),
+      h('div', { className: 'ci-backfill-options' },
+        ...options.map(option => h('button', {
+          key: `${key}:${String(option.value)}`, type: 'button', className: 'ci-backfill-option',
+          'aria-pressed': option.value === selected,
+          onClick: () => { onSelect(option.value); },
+        }, option.label))));
+  };
+
+  const content = h('div', {
+    className: 'ci-backfill-backdrop',
+    onMouseDown: (event: React.MouseEvent<HTMLDivElement>) => { if (event.target === event.currentTarget) onCancel(); },
+  }, h('div', {
+    ref: dialogRef, className: 'ci-backfill-dialog', role: 'dialog', 'aria-modal': true,
+    'aria-labelledby': titleId, tabIndex: -1,
+  },
+  h('div', { className: 'ci-backfill-head' },
+    h('div', null,
+      h('h3', { id: titleId, className: 'ci-backfill-title' }, text('backfillDialogTitle')),
+      h('p', { className: 'ci-backfill-subtitle' }, text('backfillDialogHint'))),
+    h('button', { type: 'button', className: 'ci-backfill-close', 'aria-label': text('close'), title: text('close'), onClick: onCancel }, '×')),
+  group('time', 'backfillTimeLabel', 'backfillTimeHint', timeOptions, days, value => { setDays(value as BackfillSelection['days']); }),
+  group('sessions', 'backfillSessionsLabel', 'backfillSessionsHint', sessionOptions, sessions, value => { setSessions(value as BackfillSelection['sessions']); }),
+  group('mode', 'backfillModeLabel', null, presetOptions, presetId, value => { setPresetId(value as string | null); }),
+  group('limit', 'backfillLimitLabel', 'backfillLimitHint', limitOptions, limit, value => { setLimit(value as number | null); }),
+  h('p', { className: 'ci-backfill-summary', role: 'note' }, text('backfillSelectionSummary', {
+    time: timeLabel, sessions: sessionLabel, mode: presetLabel, limit: limitLabel,
+  })),
+  h('div', { className: 'ci-backfill-actions' },
+    h('button', { type: 'button', className: 'ci-insights-button', onClick: onCancel }, text('cancel')),
+    h('button', {
+      type: 'button', className: 'ci-insights-button ci-insights-button-primary ci-backfill-primary',
+      onClick: () => { onStart({ days, sessions, presetId, limit }); },
+    }, text('backfillStart')))));
+
+  if (typeof document === 'undefined') return content;
+  return ReactDOM.createPortal(content, document.body);
 }
 
 export function InsightsMatrix({ modes, locale, selectedMode, selectedCategory, onSelect }: {
@@ -593,6 +695,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   const [revision, setRevision] = React.useState(0);
   const [backfilling, setBackfilling] = React.useState(false);
   const [backfillPickerOpen, setBackfillPickerOpen] = React.useState(false);
+  const [backfillSelection, setBackfillSelection] = React.useState<BackfillSelection>(DEFAULT_BACKFILL_SELECTION);
   const [backfillNote, setBackfillNote] = React.useState<string | null>(null);
   const generation = React.useRef(0);
   const actionGeneration = React.useRef(0);
@@ -619,12 +722,14 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   }, [requestUrl, range, effectiveScope, revision, locale]);
   React.useEffect(() => { if (props.sessionId !== undefined) void refresh(props.sessionId); }, [props.sessionId]);
 
-  const backfill = (target: number | null) => {
+  const backfill = (selection: BackfillSelection) => {
     const mine = actionGeneration.current;
+    const target = selection.limit;
+    setBackfillSelection(selection);
     setBackfillPickerOpen(false);
     setBackfilling(true); setError(null);
     setBackfillNote(target === null ? text('backfillLoading') : text('backfillScopedLoading', { count: target }));
-    const base = insightsUrl(props.sessionId, effectiveScope).replace('/insights?', '/insights/backfill?');
+    const base = insightsBackfillUrl(props.sessionId, effectiveScope, selection);
     void runBackfill({
       baseUrl: base,
       target,
@@ -710,8 +815,9 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
     currentPayload === null ? (pending || error !== null ? null : h('p', { className: 'ci-insights-message' }, text('empty')))
       : [
         h(InsightsKpis, { key: 'kpis', summary: summary!, locale, backfilling, onBackfill: () => { setBackfillPickerOpen(true); } }),
-        backfillPickerOpen && !backfilling ? h(InsightsBackfillPicker, {
-          key: 'backfill-picker', locale, onSelect: backfill, onCancel: () => { setBackfillPickerOpen(false); },
+        backfillPickerOpen && !backfilling ? h(InsightsBackfillDialog, {
+          key: 'backfill-picker', locale, modes: currentPayload.modes, initial: backfillSelection,
+          onStart: backfill, onCancel: () => { setBackfillPickerOpen(false); },
         }) : null,
         h(ModeChips, { key: 'modes', modes: currentPayload.modes, locale, selectedMode: activeMode, onSelect: (key: string) => { setMode(key); } }),
         h('section', { key: 'matrix', className: 'ci-insights-panel' },

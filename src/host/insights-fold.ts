@@ -45,7 +45,13 @@ export type InsightsStateV2 = z.infer<typeof insightsStateV2Schema>;
 export type ReadableInsightsState = z.infer<typeof readableInsightsStateSchema>;
 export type UsageByKind = z.infer<typeof modeUsageSchema>;
 export interface NormalizedInsightsState { readonly state: InsightsState; readonly dated: boolean }
-export interface InsightsHeader { readonly id: string; readonly cwd?: string; readonly agentPreset?: string }
+export interface InsightsHeader {
+  readonly id: string;
+  readonly cwd?: string;
+  readonly agentPreset?: string;
+  readonly createdAt?: number;
+  readonly origin?: string;
+}
 export interface InsightsEvent { readonly type: string; readonly seq: number; readonly time: number; readonly data: unknown }
 
 export function recordOf(value: unknown): Record<string, unknown> {

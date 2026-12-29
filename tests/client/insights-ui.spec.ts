@@ -9,7 +9,8 @@ vi.mock('../../src/client/store.js', () => ({
   refresh: vi.fn(),
   setCapability: vi.fn(),
 }));
-import { InsightsBackfillPicker, InsightsKpis, InsightsMatrix, InsightsRanking, InsightsSection, InsightsTrend } from '../../src/client/insights.js';
+import { InsightsBackfillDialog, InsightsKpis, InsightsMatrix, InsightsRanking, InsightsSection, InsightsTrend } from '../../src/client/insights.js';
+import { DEFAULT_BACKFILL_SELECTION } from '../../src/client/insights-backfill.js';
 import type { InsightMode, InsightsPayload } from '../../src/insights-contract.js';
 import { insightTrend } from '../../src/client/insights-model.js';
 
@@ -39,6 +40,7 @@ describe('insights section initial SSR copy and control wiring', () => {
     expect(markup).toContain('刷新');
     expect(markup).not.toContain('补录历史会话');
     expect(markup).not.toContain('ci-backfill-picker');
+    expect(markup).not.toContain('ci-backfill-dialog');
     expect(markup).toContain('正在读取统计…');
     expect(markup).not.toContain('当前工作区');
     expect(markup).not.toContain('session store failed');
@@ -75,19 +77,42 @@ describe('insights KPI actions', () => {
     expect(markup).toContain('历史调用但当前已不存在');
   });
 
-  it('renders backfill range choices instead of starting a full-history backfill', () => {
-    const markup = renderToStaticMarkup(React.createElement(InsightsBackfillPicker, {
-      locale: 'zh-CN', onSelect: () => {}, onCancel: () => {},
+  it('opens a dialog with time, session type, mode and limit filters', () => {
+    const markup = renderToStaticMarkup(React.createElement(InsightsBackfillDialog, {
+      locale: 'zh-CN', modes: [mode({}), mode({ presetId: null, label: '', totals: { skills: 0, mcp: 0, tools: 0, cli: 0 } })],
+      initial: DEFAULT_BACKFILL_SELECTION, onStart: () => {}, onCancel: () => {},
     }));
-    expect(markup).toContain('role="group"');
-    expect(markup).toContain('aria-label="选择补录范围"');
-    expect(markup).toContain('选择补录范围');
-    expect(markup).toContain('按会话从新到旧补录');
-    expect(markup).toMatch(/<button[^>]*class="ci-backfill-option"[^>]*>最近 20 个会话<\/button>/);
-    expect(markup).toMatch(/<button[^>]*class="ci-backfill-option"[^>]*>最近 100 个会话<\/button>/);
-    expect(markup).toContain('title="会话较多时会处理较久，建议先补一小批"');
-    expect(markup).toMatch(/<button[^>]*class="ci-backfill-option ci-backfill-option-all"[^>]*>全部历史<\/button>/);
-    expect(markup).toMatch(/<button[^>]*class="ci-insights-button ci-backfill-cancel"[^>]*>取消<\/button>/);
+    expect(markup).toContain('class="ci-backfill-backdrop"');
+    expect(markup).toContain('role="dialog"');
+    expect(markup).toContain('aria-modal="true"');
+    expect(markup).toContain('aria-labelledby=');
+    expect(markup).toContain('补录历史会话');
+    expect(markup).toContain('按会话从新到旧补录所选范围内尚未统计的会话');
+    expect(markup).toContain('会话创建时间');
+    expect(markup).toContain('最近 7 天');
+    expect(markup).toContain('最近 30 天');
+    expect(markup).toContain('最近 90 天');
+    expect(markup).toContain('全部时间');
+    expect(markup).toContain('会话类型');
+    expect(markup).toContain('全部会话');
+    expect(markup).toContain('仅主会话');
+    expect(markup).toContain('模式');
+    expect(markup).toContain('全部模式');
+    expect(markup).toContain('标准模式');
+    expect(markup).toContain('未指定模式');
+    expect(markup).toContain('本次最多处理');
+    expect(markup).toContain('最多 20 个会话');
+    expect(markup).toContain('最多 100 个会话');
+    expect(markup).toContain('不设数量上限');
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>最近 30 天<\/button>/);
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>全部会话<\/button>/);
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>全部模式<\/button>/);
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>最多 20 个会话<\/button>/);
+    expect(markup).toContain('将补录：最近 30 天 · 全部会话 · 全部模式 · 最多 20 个会话。');
+    expect(markup).toContain('aria-label="关闭"');
+    expect(markup).toContain('开始补录');
+    expect(markup).toContain('取消');
+    expect(markup).not.toContain('ci-backfill-picker');
   });
 
   it('disables the card action and swaps copy while backfilling', () => {
@@ -96,7 +121,7 @@ describe('insights KPI actions', () => {
     }));
     expect(markup).toContain('aria-busy="true"');
     expect(markup).toContain('disabled=""');
-    expect(markup).toContain('aria-label="正在补录历史会话，请稍候…"');
+    expect(markup).toContain('aria-label="正在补录所选范围内的历史会话，请稍候…"');
     expect(markup).toMatch(/<button[^>]*class="ci-kpi-action"[^>]*>补录中<\/button>/);
   });
 });

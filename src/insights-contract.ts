@@ -81,6 +81,10 @@ export interface InsightsQuery {
   readonly scope: 'workspace' | 'global';
   readonly range?: InsightsRange;
   readonly presetId?: string;
+  /** Backfill only: include sessions created within the last N UTC calendar days. */
+  readonly days?: number;
+  /** Backfill only: skip subagent and side-conversation sessions when 'main'. */
+  readonly sessionKind?: 'all' | 'main';
   /** Maximum unindexed sessions to process in one backfill request. */
   readonly limit?: number;
 }

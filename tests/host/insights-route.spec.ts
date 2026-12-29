@@ -34,6 +34,14 @@ describe('insights routes', () => {
     expect(post.backfill).toHaveBeenCalledWith({ sessionId: 's', scope: 'workspace', range: '30d' });
     const limited = await call('/backfill?session=s&limit=20', 'POST');
     expect(limited.backfill).toHaveBeenLastCalledWith({ sessionId: 's', scope: 'workspace', limit: 20 });
+    const filtered = await call('/backfill?session=s&days=90&sessionKind=main&preset=dev&limit=20', 'POST');
+    expect(filtered.backfill).toHaveBeenLastCalledWith({
+      sessionId: 's', scope: 'workspace', days: 90, sessionKind: 'main', presetId: 'dev', limit: 20,
+    });
+    const defaultMode = await call('/backfill?preset=&sessionKind=all', 'POST');
+    expect(defaultMode.backfill).toHaveBeenLastCalledWith({ scope: 'workspace', presetId: '', sessionKind: 'all' });
+    const readDefaultMode = await call('?preset=');
+    expect(readDefaultMode.read).toHaveBeenLastCalledWith({ scope: 'workspace', presetId: '' });
   });
   it('persists only visibility with all other settings preserved', async () => {
     expect(JSON.parse((await call('/preferences')).text)).toEqual({ insightsEntry: true });
@@ -60,6 +68,14 @@ describe('insights routes', () => {
     ['/backfill?limit=0', 'POST', undefined, true, 'application/json', 400],
     ['/backfill?limit=21', 'POST', undefined, true, 'application/json', 400],
     ['/backfill?limit=1&limit=2', 'POST', undefined, true, 'application/json', 400],
+    ['?days=7', 'GET', undefined, true, 'application/json', 400],
+    ['?sessionKind=main', 'GET', undefined, true, 'application/json', 400],
+    ['/backfill?days=', 'POST', undefined, true, 'application/json', 400],
+    ['/backfill?days=0', 'POST', undefined, true, 'application/json', 400],
+    ['/backfill?days=3651', 'POST', undefined, true, 'application/json', 400],
+    ['/backfill?days=7&days=30', 'POST', undefined, true, 'application/json', 400],
+    ['/backfill?sessionKind=derived', 'POST', undefined, true, 'application/json', 400],
+    ['/backfill?sessionKind=main&sessionKind=all', 'POST', undefined, true, 'application/json', 400],
     ['', 'GET', undefined, false, 'application/json', 503],
     ['/preferences', 'GET', undefined, false, 'application/json', 503],
     ['/preferences', 'DELETE', undefined, true, 'application/json', 405],

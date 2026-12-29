@@ -1,4 +1,6 @@
+import { Context } from '@deepseek-ai/cordis';
 import { describe, expect, it, vi } from 'vitest';
+import { CLI_PLUGINS_PATH, type CapabilityPanelCli } from '../../src/cli-contract.js';
 import { apply } from '../../src/index.js';
 import { ROUTE } from '../../src/host/route.js';
 
@@ -94,4 +96,75 @@ describe('lifecycle cleanup', () => {
     // Let the rejected stats.close() settle through its catch handler.
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+});
+
+describe('public CLI registration service', () => {
+  it('exposes ctx.capabilityPanel under a Cordis context and mirrors registrations over the route', async () => {
+    const root = new Context();
+    let handler: ((req: unknown, res: unknown) => Promise<void> | void) | undefined;
+    root.provide('webServer', {
+      register: ({ handler: registered }: { handler: typeof handler }) => {
+        handler = registered;
+        return vi.fn();
+      },
+    });
+    apply(root as never);
+    const service = root.get('capabilityPanel') as CapabilityPanelCli;
+    expect(typeof service.registerCli).toBe('function');
+    const handle = service.registerCli({
+      packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Query Jira issues.', presetIds: ['dev'],
+    });
+
+    async function call(method: string) {
+      const response = { status: 0, body: '' };
+      await handler?.(
+        { method, url: `${ROUTE}${CLI_PLUGINS_PATH.replace(ROUTE, '')}`, headers: {} },
+        {
+          writeHead: (status: number) => { response.status = status; },
+          end: (body: string) => { response.body = body; },
+        },
+      );
+      return response;
+    }
+
+    const listed = await call('GET');
+    expect(listed.status).toBe(200);
+    expect(JSON.parse(listed.body)).toEqual({ entries: [
+      { packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Query Jira issues.', presetIds: ['dev'] },
+    ] });
+    expect((await call('POST')).status).toBe(405);
+    handle.dispose();
+    expect(JSON.parse((await call('GET')).body)).toEqual({ entries: [] });
+  });
+});
+
+
+it('ties child plugin registrations to the caller plugin lifecycle', async () => {
+  const root = new Context();
+  let handler: ((req: unknown, res: unknown) => Promise<void> | void) | undefined;
+  root.provide('webServer', {
+    register: ({ handler: registered }: { handler: typeof handler }) => {
+      handler = registered;
+      return vi.fn();
+    },
+  });
+  apply(root as never);
+  const fiber = await root.plugin({
+    name: 'consumer',
+    inject: ['capabilityPanel'],
+    apply(ctx) {
+      ctx.capabilityPanel.registerCli({ packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Jira usage.' });
+    },
+  });
+  async function entries() {
+    let body = '';
+    await handler?.(
+      { method: 'GET', url: `${ROUTE}${CLI_PLUGINS_PATH.replace(ROUTE, '')}`, headers: {} },
+      { writeHead: () => {}, end: (value?: string) => { body = value ?? ''; } },
+    );
+    return (JSON.parse(body) as { entries: { name: string }[] }).entries.map((entry) => entry.name);
+  }
+  expect(await entries()).toEqual(['jira-cli']);
+  await fiber.dispose();
+  expect(await entries()).toEqual([]);
 });

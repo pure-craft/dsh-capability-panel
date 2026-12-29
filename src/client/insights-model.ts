@@ -4,6 +4,7 @@ import { DEFAULT_INSIGHTS_RANGE, INSIGHT_CATEGORIES, insightsModeKey } from '../
 import { en, zh } from './locale.js';
 import { presetDisplay } from './preset-display.js';
 import { insightsText } from './insights-locale.js';
+import type { BackfillSelection } from './insights-backfill.js';
 
 export const ALL_MODES = '__all__';
 export type InsightCategoryFilter = 'all' | InsightCategory;
@@ -221,4 +222,13 @@ export function insightsUrl(sessionId: string | undefined, scope: 'workspace' | 
   if (sessionId !== undefined) params.set('session', sessionId);
   if (range !== DEFAULT_INSIGHTS_RANGE) params.set('range', range);
   return `/api/capability-panel/insights?${params.toString()}`;
+}
+
+export function insightsBackfillUrl(sessionId: string | undefined, scope: 'workspace' | 'global', selection: BackfillSelection): string {
+  const params = new URLSearchParams({ scope });
+  if (sessionId !== undefined) params.set('session', sessionId);
+  if (selection.days !== null) params.set('days', String(selection.days));
+  if (selection.sessions !== 'all') params.set('sessionKind', selection.sessions);
+  if (selection.presetId !== null) params.set('preset', selection.presetId);
+  return `/api/capability-panel/insights/backfill?${params.toString()}`;
 }

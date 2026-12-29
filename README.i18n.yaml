@@ -4,5 +4,5 @@
 # re-record with:
 #   git hash-object README.md README.en.md
 # Primary README.md is Chinese; English lives in README.en.md.
-README.md: 41c3ae46a68f601ba645017c2e52b88f79e89275
-README.en.md: e3a2080689995333ee035e3df61d2568199a971e
+README.md: d652abf64003ffa801fbe96cfb98ba77dac81f0d
+README.en.md: 3a742514ba1312afe20b6f4c726e74131af115f7

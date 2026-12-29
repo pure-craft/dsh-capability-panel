@@ -702,4 +702,50 @@ describe('insights controller', () => {
     expect(usageOf(refreshed, 'base', 'tools', 'bash')?.count).toBe(1);
   });
 
+  it('filters backfill by creation window, session type and mode', async () => {
+    const now = Date.UTC(2026, 11, 29, 5);
+    const headers = [
+      { id: 'fresh', cwd: '/work', agentPreset: 'base', createdAt: now - 1000 },
+      { id: 'other-mode', cwd: '/work', agentPreset: 'other', createdAt: now - 1000 },
+      { id: 'subagent', cwd: '/work', agentPreset: 'base', createdAt: now - 1000, origin: 'subagent' },
+      { id: 'side', cwd: '/work', agentPreset: 'base', createdAt: now - 1000, origin: 'side' },
+      { id: 'rewind', cwd: '/work', agentPreset: 'base', createdAt: now - 1000, origin: 'rewind' },
+      { id: 'old', cwd: '/work', agentPreset: 'base', createdAt: now - 7 * UTC_DAY_MS },
+      { id: 'no-created', cwd: '/work', agentPreset: 'base' },
+      { id: 'default', cwd: '/work', createdAt: now - 1000 },
+    ];
+    const run = async (filters: { days?: number; sessionKind?: 'all' | 'main'; presetId?: string }) => {
+      const f = fixture(0);
+      const open = vi.fn((id: string) => {
+        const header = headers.find(item => item.id === id)!;
+        const events: InsightsEvent[] = [{ type: 'tool/call', seq: 0, time: now, data: { name: 'read', callId: id } }];
+        return Promise.resolve({
+          header, inheritedEventCount: 0,
+          read: (offset: number, length: number) => Promise.resolve({ events: events.slice(offset, offset + length) }),
+          close: vi.fn(async () => {}),
+        });
+      });
+      f.services['sessionQuery'] = { listSessions: vi.fn(() => Promise.resolve(headers.map(header => ({ header })))) };
+      f.services['sessionPersistence'] = { stat: vi.fn(() => Promise.resolve({ revision: 'r' })), open };
+      const result = await createInsightsController(f.ctx, () => now).backfill({ ...query, ...filters });
+      return { result, opened: open.mock.calls.map(([id]) => id) };
+    };
+
+    expect(await run({ days: 7, sessionKind: 'main', presetId: 'base' })).toEqual({
+      result: { processedSessions: 3, remainingSessions: 0, skippedSessions: 0, warnings: [] },
+      opened: ['fresh', 'rewind', 'no-created'],
+    });
+    expect(await run({ sessionKind: 'main' })).toMatchObject({
+      result: { processedSessions: 6, remainingSessions: 0 },
+      opened: ['fresh', 'other-mode', 'rewind', 'old', 'no-created', 'default'],
+    });
+    expect(await run({ presetId: '' })).toMatchObject({
+      result: { processedSessions: 1, remainingSessions: 0 }, opened: ['default'],
+    });
+    expect(await run({ days: 90, presetId: 'base' })).toMatchObject({
+      result: { processedSessions: 6, remainingSessions: 0 },
+      opened: ['fresh', 'subagent', 'side', 'rewind', 'old', 'no-created'],
+    });
+  });
+
 });

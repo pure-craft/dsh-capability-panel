@@ -1,7 +1,10 @@
 export const CLI_PATH = '/api/capability-panel/cli';
 export const CLI_CONNECTORS_PATH = `${CLI_PATH}/connectors`;
+export const CLI_PLUGINS_PATH = `${CLI_PATH}/plugins`;
 
 export const CLI_MAX_ENTRIES = 32;
+export const CLI_MAX_PLUGIN_ENTRIES = 64;
+export const CLI_MAX_PACKAGE = 214;
 export const CLI_MAX_NAME = 100;
 /** Matches the default DSH skill catalog description budget (UTF-16 units). */
 export const CLI_MAX_USAGE = 500;
@@ -35,4 +38,39 @@ export interface CliEntry {
 export interface CliDocument {
   entries: CliEntry[];
   revision: string;
+}
+
+
+/**
+ * A CLI declaration registered by another DSH plugin through
+ * `ctx.capabilityPanel.registerCli()`. Declarations are runtime-only; the
+ * panel never persists the usage text or installs the command.
+ */
+export interface PluginCliRegistration {
+  /** npm package name of the registering plugin, shown as its source. */
+  readonly packageName: string;
+  /** Executable name used for prompt documentation and call attribution. */
+  readonly name: string;
+  /** Usage notes added to the system prompt for the selected presets. */
+  readonly usage: string;
+  /** Presets that receive the notes; omitted means every preset. */
+  readonly presetIds?: readonly string[];
+}
+
+/** Read-only snapshot of one plugin-provided CLI entry. */
+export interface PluginCliEntry {
+  readonly packageName: string;
+  readonly name: string;
+  readonly usage: string;
+  readonly presetIds?: readonly string[];
+}
+
+/** Handle returned to the registering plugin for explicit withdrawal. */
+export interface CapabilityPanelCliHandle {
+  dispose(): void;
+}
+
+/** Public Host service exposed as `ctx.capabilityPanel` for other plugins. */
+export interface CapabilityPanelCli {
+  registerCli(registration: PluginCliRegistration): CapabilityPanelCliHandle;
 }

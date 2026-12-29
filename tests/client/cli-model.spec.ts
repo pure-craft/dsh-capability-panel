@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CLI_CONNECTORS_PATH, CLI_PATH } from '../../src/cli-contract.js';
-import { CliConflictError, cliConnectorIsOfficial, cliConnectorName, cliEntryUnchanged, filterCliConnectors, filterCliEntries, newCliEntryId, requestCliConnectors, requestCliDocument, setCliPreset } from '../../src/client/cli-model.js';
+import { CLI_CONNECTORS_PATH, CLI_PATH, CLI_PLUGINS_PATH } from '../../src/cli-contract.js';
+import { CliConflictError, cliConnectorIsOfficial, cliConnectorName, cliEntryUnchanged, filterCliConnectors, filterCliEntries, filterPluginCliEntries, newCliEntryId, pluginCliPresetLabel, requestCliConnectors, requestCliDocument, requestCliPlugins, setCliPreset } from '../../src/client/cli-model.js';
 
 const git = { id: 'example-git', name: 'Git', usage: 'Review the commit history.', presetIds: ['a', 'b'] };
 const lint = { id: 'example-lint', name: 'Linter', usage: 'Check formatting.', presetIds: [] };
@@ -99,5 +99,33 @@ describe('provided CLI connector view', () => {
     expect(fetcher).toHaveBeenNthCalledWith(1, CLI_CONNECTORS_PATH, { credentials: 'same-origin' });
     await expect(requestCliConnectors()).rejects.toThrow('HTTP 503: offline');
     await expect(requestCliConnectors()).rejects.toThrow('HTTP 502');
+  });
+});
+
+describe('plugin-provided CLI view', () => {
+  const plugin = { packageName: '@acme/dsh-jira', name: 'jira-cli', usage: 'Query Jira issues.' };
+  const scoped = { ...plugin, name: 'jira-scoped', presetIds: ['dev', 'ops'] };
+  const t = (key: string, params?: Record<string, unknown>) => key === 'cli.pluginPresetAll' ? 'All presets' : `Presets: ${typeof params?.presets === 'string' ? params.presets : ''}`;
+
+  it('filters by package, name and usage and labels preset scope', () => {
+    expect(filterPluginCliEntries([plugin, scoped], '  ')).toEqual([plugin, scoped]);
+    expect(filterPluginCliEntries([plugin, scoped], 'jira')).toEqual([plugin, scoped]);
+    expect(filterPluginCliEntries([plugin, scoped], 'ACME')).toEqual([plugin, scoped]);
+    expect(filterPluginCliEntries([plugin, scoped], 'QUERY')).toEqual([plugin, scoped]);
+    expect(filterPluginCliEntries([plugin, scoped], 'missing')).toEqual([]);
+    expect(pluginCliPresetLabel(plugin, t)).toBe('All presets');
+    expect(pluginCliPresetLabel(scoped, t)).toBe('Presets: dev, ops');
+  });
+
+  it('requests plugin CLIs from the read-only endpoint and reports failures', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ entries: [plugin] }))
+      .mockResolvedValueOnce(Response.json({ error: 'offline' }, { status: 503 }))
+      .mockResolvedValueOnce(new Response('bad', { status: 502 }));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(requestCliPlugins()).resolves.toEqual([plugin]);
+    expect(fetcher).toHaveBeenNthCalledWith(1, CLI_PLUGINS_PATH, { credentials: 'same-origin' });
+    await expect(requestCliPlugins()).rejects.toThrow('HTTP 503: offline');
+    await expect(requestCliPlugins()).rejects.toThrow('HTTP 502');
   });
 });

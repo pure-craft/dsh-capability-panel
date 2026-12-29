@@ -6,6 +6,16 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
+## [1.6.0] - 2026-12-29
+
+### Added
+
+- 其他 DSH 插件可通过 `ctx.capabilityPanel.registerCli()` 注册或更新自己的 CLI 使用说明；注册绑定调用插件生命周期，升级/卸载自动生效或撤回，CLI 标签页只读展示，并自动参与对应 preset 的提示注入和调用统计。同名本地条目继续优先，声明不会写入配置文件或安装命令。
+
+### Changed
+
+- 数据统计的历史补录改为弹窗，可选择会话创建时间（最近 7/30/90 天或全部时间）、会话类型（全部会话或仅主会话）、模式和本次最多处理数量（20/100 个或不设上限），并实时汇总所选范围；补录完成后显示所选范围内的剩余会话数。
+
 ## [1.5.0] - 2026-12-28
 
 ### Added

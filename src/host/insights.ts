@@ -413,10 +413,16 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
       const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
       if (persistence === undefined) throw new Error('Bounded history reads are unavailable');
       const { records } = await source(query, signal);
+      const cutoff = query.days === undefined
+        ? null
+        : (Math.floor(now() / UTC_DAY_MS) - (query.days - 1)) * UTC_DAY_MS;
       let budget = 2000;
       let visited = 0;
       const maxVisited = Math.min(20, query.limit ?? 20);
       for (const { header } of records) {
+        if (query.presetId !== undefined && (header.agentPreset ?? '') !== query.presetId) continue;
+        if (query.sessionKind === 'main' && (header.origin === 'subagent' || header.origin === 'side')) continue;
+        if (cutoff !== null && header.createdAt !== undefined && header.createdAt < cutoff) continue;
         if (signal?.aborted === true || disposed) { remainingSessions++; continue; }
         const existing = await stateFor(header, warnings, 'all');
         if (existing.complete && existing.state !== undefined && existing.dated) { skippedSessions++; continue; }

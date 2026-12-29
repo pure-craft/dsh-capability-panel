@@ -58,6 +58,20 @@ This panel brings three jobs together: **see the current capabilities, expose CL
 
 - **Expose CLI usage to the model per preset.** Register a command name and usage notes in the CLI tab, and enable the entry for the presets that need it. On each prompt assembly, the plugin injects the enabled CLI notes into the agent system context through the host `systemPrompt.context`, so the model knows which CLIs are available and how to call them; presets without the entry enabled do not receive them. The notes are reference data, not instructions: they do not install or run commands or grant permissions — actual execution remains subject to existing tool permissions and the user's request. Editing or deleting an entry affects all presets, while the switch applies only to the current preset. Do not put passwords or tokens in usage notes, because they are sent to the model.
 - **Read-only CLI connector discovery.** CLI connectors registered through the official mechanism (including third-party ones) are listed read-only with their connector names and package names; the official Feishu, WeCom, DingTalk, and Tencent Meeting connectors also get their command names. The connector owns installation, executable paths, and accounts; a local entry matching an official command is flagged.
+- **Plugin-registered CLIs.** Other DSH plugins can declare or update their CLI usage in `apply` through the optional `ctx.capabilityPanel` service. Declarations update with the plugin version and are withdrawn automatically when the plugin unloads; they stay runtime-only and never write configuration or install commands:
+
+  ```ts
+  ctx.inject(['capabilityPanel'], (scope) => {
+    scope?.capabilityPanel.registerCli({
+      packageName: '@acme/dsh-jira',
+      name: 'jira-cli',
+      usage: 'jira-cli queries and updates Jira issues...',
+      presetIds: ['dev'], // omit to enable for every preset
+    });
+  });
+  ```
+
+  The CLI tab lists plugin-provided entries read-only (command name, source package, usage notes, and preset scope). If a local entry has the same command name, the local entry wins.
 
   ![CLI management: connector-provided CLIs alongside locally registered usage notes](docs/images/panel-cli.png)
 
@@ -67,10 +81,10 @@ This page turns observed usage into a decision: which capabilities deserve a pla
 
 - **Entry points and scope.** The **Tool insights** link at the bottom of the session capability panel opens session-aware statistics, defaulting to the current workspace with a switch to global; **Left navigation → Capability Panel → Usage statistics** opens global statistics without a session. Filter by time range (last 7 days / last 30 days / all time, counted in UTC calendar days including today; default is last 30 days), mode, and capability type (Tools / MCP / Skills / CLI). The ranking supports keyword search and sorting by most used or rare/unused first.
 - **Views.** KPI cards show total calls, active capabilities, modes covered, sessions covered, and removed capabilities; a mode × category heat matrix lets you click a cell to cross-filter the ranking; the daily stacked trend shows call volume by capability type with range total, daily average, and peak day; the Visx horizontal bar ranking shows the top entries, with a full detail list below (last used, share, and an inline current-session switch when a session is open).
-- **What counts.** Calls are counted per capability. Tools include ordinary shell commands; CLI only counts registered CLIs (from the capability panel and official connectors), while commands such as `git` or `pnpm` stay under Tools; one shell call matching several registered CLIs is counted once per CLI. These counting rules are also shown inline next to the relevant section on the page.
+- **What counts.** Calls are counted per capability. Tools include ordinary shell commands; CLI only counts registered CLIs (from the capability panel, plugin registrations, and official connectors), while commands such as `git` or `pnpm` stay under Tools; one shell call matching several registered CLIs is counted once per CLI. These counting rules are also shown inline next to the relevant section on the page.
 - **Statistics scope is not switch scope.** Insight switches reuse the existing session capability operation: they affect future calls in the current session only, never preset or global capability configuration. Without a session, capabilities cannot be disabled. Nothing is disabled automatically.
 - **Missing does not mean zero.** Only observed records are covered. Incomplete historical coverage shows an insufficient-data notice, and an absent record is not automatically classified as unused. Persisted historical indexes are usage-count lower bounds; after a host restart, logs must be revalidated before coverage can be considered complete again. They cannot establish that a capability was never used.
-- **History indexing is manual.** Click **Index** on the **Sessions covered** KPI card, then choose the latest 20 sessions, latest 100 sessions, or all history. Each batch reads at most 2000 events and visits 20 sessions, with a remaining-session count; click again to continue when needed. Opening the page never triggers an automatic full-history scan.
+- **History indexing is manual.** Click **Index** on the **Sessions covered** KPI card to open the indexing dialog, where you can filter by session creation time (last 7/30/90 days or all time), session type (all sessions or main sessions only), mode, and the run cap (20, 100, or unlimited). Each batch reads at most 2000 events and visits 20 sessions, with a remaining-session count for the selected range; click again to continue when needed. Opening the page never triggers an automatic full-history scan.
 
 ![Usage statistics: call distribution by mode and category, daily trend, and capability ranking](docs/images/panel-insights.png)
 

@@ -3,7 +3,7 @@ import type { InspectorPayload } from '../../src/contract.js';
 import type { InsightMode, InsightsPayload } from '../../src/insights-contract.js';
 import {
   ALL_MODES, filterInsightRows, insightBarPercent, insightModeLabel, insightModeTotal, insightRows, insightSummary, insightTrend,
-  insightsUrl, resolveModeKey,
+  insightsBackfillUrl, insightsUrl, resolveModeKey,
 } from '../../src/client/insights-model.js';
 import { insightsEn, insightsZh, insightsText } from '../../src/client/insights-locale.js';
 import { INSIGHTS_CSS } from '../../src/client/insights-styles.js';
@@ -216,6 +216,12 @@ describe('insights dimension model', () => {
     expect(insightsUrl(undefined, 'global')).toBe('/api/capability-panel/insights?scope=global');
     expect(insightsUrl('a&b', 'workspace', '7d')).toBe('/api/capability-panel/insights?scope=workspace&session=a%26b&range=7d');
     expect(insightsUrl(undefined, 'global', 'all')).toBe('/api/capability-panel/insights?scope=global&range=all');
+    expect(insightsBackfillUrl(undefined, 'global', { days: 30, sessions: 'all', presetId: null, limit: 20 }))
+      .toBe('/api/capability-panel/insights/backfill?scope=global&days=30');
+    expect(insightsBackfillUrl('a&b', 'workspace', { days: null, sessions: 'main', presetId: 'alpha', limit: 100 }))
+      .toBe('/api/capability-panel/insights/backfill?scope=workspace&session=a%26b&sessionKind=main&preset=alpha');
+    expect(insightsBackfillUrl(undefined, 'global', { days: 90, sessions: 'all', presetId: '', limit: null }))
+      .toBe('/api/capability-panel/insights/backfill?scope=global&days=90&preset=');
   });
 
   it('builds trend series and summaries for all and single modes', () => {

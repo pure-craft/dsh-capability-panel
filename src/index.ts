@@ -1,7 +1,10 @@
+import { Service, type Context } from '@deepseek-ai/cordis';
+import type { CapabilityPanelCli, CapabilityPanelCliHandle, PluginCliRegistration } from './cli-contract.js';
 import { createInsightsController } from './host/insights.js';
 import { createCliRegistrySource } from './host/cli-registry.js';
 import { createCapabilityController } from './host/capabilities.js';
 import { registerCliPrompt } from './host/cli.js';
+import { PluginCliRegistry } from './host/plugin-cli.js';
 import { registerPresetEnforcement } from './host/preset-enforcement.js';
 import { createPresetToolController } from './host/preset-tools.js';
 import { createRouteHandler, ROUTE } from './host/route.js';
@@ -10,6 +13,25 @@ import { createToolkitSettingsAccess } from './host/settings-scope.js';
 import { createStatsStore } from './host/stats-store.js';
 import { ToolkitSettingsSchema } from './host/settings-schema.js';
 import type { HostServices, ToolkitConfigRefs } from './host/types.js';
+
+export type { CapabilityPanelCli, CapabilityPanelCliHandle, PluginCliEntry, PluginCliRegistration } from './cli-contract.js';
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Runtime CLI declarations exposed by dsh-capability-panel. */
+    capabilityPanel: CapabilityPanelCli;
+  }
+}
+
+class CapabilityPanelCliService extends Service implements CapabilityPanelCli {
+  constructor(ctx: Context, private readonly registry: PluginCliRegistry) {
+    super(ctx, 'capabilityPanel');
+  }
+
+  registerCli(registration: PluginCliRegistration): CapabilityPanelCliHandle {
+    return this.registry.register(this.ctx, registration);
+  }
+}
 
 /**
  * This plugin's Config. Every field is volatile so the Host's Config
@@ -41,6 +63,7 @@ export function apply(ctx: HostServices, config?: ToolkitConfigRefs): void {
   const webServer = ctx.webServer;
   if (webServer === undefined) return;
 
+  const pluginCli = new PluginCliRegistry();
   const stats = createStatsStore(ctx);
   const blockedCounts = stats.blocked;
   const appendStats = (record: Parameters<typeof stats.append>[0]): void => {
@@ -49,18 +72,24 @@ export function apply(ctx: HostServices, config?: ToolkitConfigRefs): void {
   const capabilities = createCapabilityController(ctx, appendStats);
   // One settings section and write queue for all read-modify-write writers.
   const settingsAccess = createToolkitSettingsAccess(ctx, config);
-  registerCliPrompt(ctx, settingsAccess);
+  registerCliPrompt(ctx, settingsAccess, pluginCli);
   const presetTools = createPresetToolController(ctx, settingsAccess);
   const sessionOverrides = createSessionOverrideStore(settingsAccess);
   registerPresetEnforcement(ctx, capabilities, presetTools, sessionOverrides);
-  const cliRegistry = createCliRegistrySource(ctx, settingsAccess);
+  const cliRegistry = createCliRegistrySource(ctx, settingsAccess, { plugins: pluginCli });
   const insights = createInsightsController(ctx, Date.now, presetTools, cliRegistry);
   ctx.inject?.(['sessionProjections'], () => { insights.connect(); });
   ctx.effect(() => () => {
     void insights.dispose().catch(() => {});
     void stats.close().catch(() => {});
   }, 'capability-panel: lifecycle');
-  const handler = createRouteHandler(ctx, capabilities, stats, blockedCounts, presetTools, sessionOverrides, insights, settingsAccess);
+  const handler = createRouteHandler(ctx, capabilities, stats, blockedCounts, presetTools, sessionOverrides, insights, settingsAccess, pluginCli);
+
+  // Expose the caller-scoped registration service only under a real Cordis
+  // context; bare test mounts without the reflection layer still get the route.
+  if (typeof (ctx as { provide?: unknown }).provide === 'function') {
+    new CapabilityPanelCliService(ctx as unknown as Context, pluginCli);
+  }
 
   ctx.effect(
     () => webServer.register({ kind: 'prefix', path: ROUTE, handler }),
