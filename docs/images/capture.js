@@ -11,7 +11,7 @@
  * 用法:
  *   1. 打开会话面板(输入框右侧滑杆图标)→ 运行 shot('.ci-panel', 'panel-session.png')
  *   2. 打开 左侧主导航 → 能力面板 → 运行 shot('.ci-preset-section', 'panel-settings.png')
- *   3. 切换到 CLI / 数据统计标签后,分别截取对应区域。
+ *   3. 切换到 CLI / 使用分析标签后,分别截取对应区域。
  */
 async function shot(selector, filename) {
   const target = document.querySelector(selector);

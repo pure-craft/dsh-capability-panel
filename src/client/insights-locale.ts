@@ -1,7 +1,7 @@
 export const insightsZh: Record<string, string> = {
-  title: '工具洞察',
-  entry: '显示工具洞察入口',
-  intro: '按模式与场景查看工具调用分布，帮助你优化 preset 与工具配置。',
+  title: '能力使用分析',
+  entry: '显示能力使用分析入口',
+  intro: '按模式查看 Skills、MCP、工具与 CLI 的调用分布、趋势与排行，并获得可精简的默认能力建议。',
   scope: '统计范围',
   workspace: '当前工作区',
   global: '全局',
@@ -159,9 +159,9 @@ export const insightsZh: Record<string, string> = {
 };
 
 export const insightsEn: Record<string, string> = {
-  title: 'Tool insights',
-  entry: 'Show tool insights entry',
-  intro: 'View tool calls by mode and category to optimize presets and tool configuration.',
+  title: 'Capability usage analysis',
+  entry: 'Show capability usage analysis entry',
+  intro: 'Explore Skills, MCP, tools, and CLI usage by mode, including trends, rankings, and suggestions for trimming preset defaults.',
   scope: 'Statistics scope',
   workspace: 'Current workspace',
   global: 'Global',

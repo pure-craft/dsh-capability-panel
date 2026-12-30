@@ -32,7 +32,9 @@ const mode = (overrides: Partial<InsightMode>): InsightMode => ({
 describe('insights section initial SSR copy and control wiring', () => {
   it('defaults to the last 30 days and keeps refresh while data loads', () => {
     const markup = renderToStaticMarkup(React.createElement(InsightsSection, props));
-    expect(markup).toContain('工具洞察');
+    expect(markup).toContain('能力使用分析');
+    expect(markup).toContain('按模式查看 Skills、MCP、工具与 CLI');
+    expect(markup).toContain('可精简的默认能力建议');
     expect(markup).toContain('全局');
     expect(markup).toMatch(/aria-pressed="true"[^>]*>近 30 天<\/button>/);
     expect(markup).toContain('近 7 天');

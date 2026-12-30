@@ -61,8 +61,8 @@ describe('capability panel navigation registration', () => {
     };
     const markup = renderToStaticMarkup(React.createElement(CapabilityPage, props));
     expect(markup).not.toContain('在会话面板显示使用统计入口');
-    expect(markup).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>配置<\/button>/);
-    expect(markup).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>数据统计<\/button>/);
+    expect(markup).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>能力配置<\/button>/);
+    expect(markup).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>使用分析<\/button>/);
     expect(markup).toContain('ci-preset-section');
     expect(markup).not.toContain('补录历史会话');
   });
