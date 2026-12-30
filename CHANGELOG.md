@@ -6,6 +6,12 @@ All notable changes to this project will be documented here. The format follows 
 - 每条一行,从用户视角写(他得到/失去什么),不复制 commit message。
 - 发版流程:Unreleased 切段 → 版本号 + 日期 → `git tag vX.Y.Z` → 推送 tag，由 GitHub Actions 经 OIDC trusted publishing 发布 npm 并创建 Release（不要本地 `npm publish`）。
 
+## [1.10.0] - 2026-12-30
+
+### Added
+
+- 会话能力面板的 CLI 标签现在显示每个已暴露 CLI 在当前预设、当前工作区近 30 天的调用次数（来自使用分析）；统计未完整覆盖时显示“未记录”并给出范围提示，打开标签时异步加载，不影响能力列表展示。
+
 ## [1.9.0] - 2026-12-30
 
 ### Added

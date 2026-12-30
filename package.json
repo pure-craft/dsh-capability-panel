@@ -1,6 +1,6 @@
 {
   "name": "dsh-capability-panel",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Manage MCP servers, skills, tools, and per-preset CLI usage for DeepSeek Harness agents — true in-context state, session switches, and call insights.",
   "license": "MIT",
   "type": "module",
