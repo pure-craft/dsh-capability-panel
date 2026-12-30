@@ -1,6 +1,6 @@
 import type {
   InsightCategory, InsightDay, InsightInventory, InsightMode, InsightModeTotals, InsightUsage,
-  InsightsBackfillResult, InsightsPayload, InsightsQuery, InsightsRange,
+  InsightsBackfillResult, InsightsBackfillStatus, InsightsPayload, InsightsQuery, InsightsRange,
 } from '../insights-contract.js';
 import { DEFAULT_INSIGHTS_RANGE, INSIGHT_CATEGORIES } from '../insights-contract.js';
 import type { PresetToolPayload } from '../preset-contract.js';
@@ -34,6 +34,16 @@ interface Persistence {
 export interface InsightsContext { get(name: string, strict?: boolean): unknown }
 export interface PresetCatalog { list(): Promise<PresetToolPayload> }
 interface Cell { state: InsightsState; next: number; complete: boolean; revision: string; dated: boolean }
+interface BackfillJob {
+  abort: AbortController;
+  limit: number | null;
+  status: 'running' | 'done';
+  processed: number;
+  remaining: number;
+  skipped: number;
+  warnings: string[];
+  promise: Promise<void>;
+}
 interface ModeWindow { firstDay: number; lastDay: number }
 type Counter = Record<string, { count: number; lastUsed: number | null }>;
 type SplitUsage = Record<InsightCategory, Counter>;
@@ -44,6 +54,11 @@ function parsedState(value: unknown): ReadableInsightsState | undefined {
 }
 function latest(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : Math.max(a, b);
+}
+const BACKFILL_CONCURRENCY = 4;
+const BACKFILL_READ_LENGTH = 100;
+function yieldToEventLoop(): Promise<void> {
+  return new Promise(resolve => { setImmediate(resolve); });
 }
 function emptyModeUsage(): UsageByKind { return { tools: {}, skills: {}, cli: {} }; }
 function emptySplit(): SplitUsage { return { tools: {}, mcp: {}, skills: {}, cli: {} }; }
@@ -166,8 +181,8 @@ function attachProjection(service: Projections): RegisteredProjection {
 export function createInsightsController(ctx: InsightsContext, now = Date.now, catalogSource?: PresetCatalog, cliSource?: CliRegistrySource) {
   const cells = new Map<string, Cell>();
   const store = createInsightsStore(ctx);
-  let active = false;
   let disposed = false;
+  let backfillJob: BackfillJob | undefined;
   let registered: RegisteredProjection | undefined;
 
   function projections(): RegisteredProjection | undefined {
@@ -402,13 +417,27 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
       modes, days, warnings };
   }
 
-  async function backfill(query: InsightsQuery, signal?: AbortSignal): Promise<InsightsBackfillResult> {
-    if (active || disposed) return { processedSessions: 0, remainingSessions: 0, skippedSessions: 0, warnings: ['Backfill is already active or disposed'] };
-    active = true;
-    let processedSessions = 0;
-    let remainingSessions = 0;
-    let skippedSessions = 0;
-    const warnings: string[] = [];
+  function backfillSnapshot(job: BackfillJob): InsightsBackfillStatus {
+    return {
+      status: job.status,
+      processedSessions: job.processed,
+      remainingSessions: job.remaining,
+      skippedSessions: job.skipped,
+      warnings: [...job.warnings],
+    };
+  }
+  function backfillResult(job: BackfillJob): InsightsBackfillResult {
+    return {
+      processedSessions: job.processed,
+      remainingSessions: job.remaining,
+      skippedSessions: job.skipped,
+      warnings: [...job.warnings],
+    };
+  }
+
+  async function runBackfillJob(job: BackfillJob, query: InsightsQuery): Promise<void> {
+    const signal = job.abort.signal;
+    const warnings = job.warnings;
     try {
       const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
       if (persistence === undefined) throw new Error('Bounded history reads are unavailable');
@@ -416,59 +445,114 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
       const cutoff = query.days === undefined
         ? null
         : (Math.floor(now() / UTC_DAY_MS) - (query.days - 1)) * UTC_DAY_MS;
-      let budget = 2000;
-      let visited = 0;
-      const maxVisited = Math.min(20, query.limit ?? 20);
+      const queue: InsightsHeader[] = [];
       for (const { header } of records) {
         if (query.presetId !== undefined && (header.agentPreset ?? '') !== query.presetId) continue;
         if (query.sessionKind === 'main' && (header.origin === 'subagent' || header.origin === 'side')) continue;
         if (cutoff !== null && header.createdAt !== undefined && header.createdAt < cutoff) continue;
-        if (signal?.aborted === true || disposed) { remainingSessions++; continue; }
+        if (signal.aborted || disposed) { queue.push(header); continue; }
         const existing = await stateFor(header, warnings, 'all');
-        if (existing.complete && existing.state !== undefined && existing.dated) { skippedSessions++; continue; }
-        remainingSessions++;
-        if (budget <= 0 || visited >= maxVisited) continue;
-        visited++;
+        if (existing.complete && existing.state !== undefined && existing.dated) { job.skipped++; continue; }
+        queue.push(header);
+      }
+      job.remaining = queue.length;
+      if (signal.aborted || disposed) return;
+      const process = async (header: InsightsHeader): Promise<'done' | 'retry' | 'gone'> => {
         try {
           const stat = await persistence.stat(header.id);
-          if (stat === undefined) continue;
+          if (stat === undefined) return 'gone';
           const handle = await persistence.open(header.id, 'read', { signal });
           try {
             let cell = cells.get(header.id);
             if (cell?.revision !== stat.revision) cell = { state: initInsights(handle.header, handle.inheritedEventCount), next: 0, complete: false, revision: stat.revision, dated: true };
-            while (budget > 0 && !cell.complete && !Boolean(signal?.aborted) && !disposed) {
-              const length = Math.min(100, budget);
-              const { events } = await handle.read(cell.next, length, { signal });
-              if (events.length > length) throw new Error('History backend exceeded bounded read');
-              budget -= length;
+            while (!cell.complete && !signal.aborted && !disposed) {
+              const { events } = await handle.read(cell.next, BACKFILL_READ_LENGTH, { signal });
+              if (events.length > BACKFILL_READ_LENGTH) throw new Error('History backend exceeded bounded read');
               for (const event of events) {
                 if (event.seq !== cell.next) throw new Error('History changed during backfill');
                 cell = { ...cell, state: applyInsights(cell.state, event), next: cell.next + 1 };
               }
-              cell = { ...cell, complete: events.length < length };
+              cell = { ...cell, complete: events.length < BACKFILL_READ_LENGTH };
               cells.set(header.id, cell);
+              await yieldToEventLoop();
             }
             const after = await persistence.stat(header.id);
-            if (after?.revision !== stat.revision) { cells.delete(header.id); continue; }
-            if (cell.complete) {
-              processedSessions++; remainingSessions--;
-              await store.put(header.id, { header: headerIdentity(handle.header), stateVersion: INSIGHTS_STATE_VERSION, state: cell.state, next: cell.next, revision: stat.revision, complete: true });
-            }
+            if (after?.revision !== stat.revision) { cells.delete(header.id); return 'retry'; }
+            if (!cell.complete) return 'retry';
+            await store.put(header.id, { header: headerIdentity(handle.header), stateVersion: INSIGHTS_STATE_VERSION, state: cell.state, next: cell.next, revision: stat.revision, complete: true });
+            return 'done';
           } finally { await handle.close(); }
-        } catch (error) { cells.delete(header.id); warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`); }
-      }
+        } catch (error) { cells.delete(header.id); warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`); return 'retry'; }
+      };
+      let cursor = 0;
+      let active = 0;
+      const limit = job.limit;
+      const worker = async (): Promise<void> => {
+        while (!signal.aborted && !disposed) {
+          if (limit !== null && job.processed + active >= limit) return;
+          if (cursor >= queue.length) return;
+          const header = queue[cursor++]!;
+          active++;
+          const outcome = await process(header);
+          active--;
+          if (outcome === 'done') { job.processed++; job.remaining--; }
+          else if (outcome === 'gone') job.remaining--;
+        }
+      };
+      const workerCount = limit === null ? BACKFILL_CONCURRENCY : Math.min(BACKFILL_CONCURRENCY, limit);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
     } catch (error) { warnings.push(redactDiagnostic(String(error))); }
-    finally { active = false; }
-    return { processedSessions, remainingSessions, skippedSessions, warnings };
+    finally { job.status = 'done'; }
   }
 
-  return { read, backfill, connect() {
+  function beginBackfill(query: InsightsQuery, signal?: AbortSignal): BackfillJob {
+    const job: BackfillJob = {
+      abort: new AbortController(), limit: query.limit ?? null, status: 'running',
+      processed: 0, remaining: 0, skipped: 0, warnings: [], promise: Promise.resolve(),
+    };
+    if (signal !== undefined) {
+      if (signal.aborted) job.abort.abort();
+      else signal.addEventListener('abort', () => { job.abort.abort(); }, { once: true });
+    }
+    job.promise = runBackfillJob(job, query);
+    return job;
+  }
+
+  function startBackfill(query: InsightsQuery): InsightsBackfillStatus {
+    if (disposed) return { status: 'done', processedSessions: 0, remainingSessions: 0, skippedSessions: 0, warnings: ['Insights history is unavailable'] };
+    if (backfillJob?.status === 'running') backfillJob.abort.abort();
+    const job = beginBackfill(query);
+    backfillJob = job;
+    return backfillSnapshot(job);
+  }
+
+  function backfillStatus(): InsightsBackfillStatus {
+    if (backfillJob === undefined) return { status: 'done', processedSessions: 0, remainingSessions: 0, skippedSessions: 0, warnings: [] };
+    return backfillSnapshot(backfillJob);
+  }
+
+  function cancelBackfill(): void {
+    if (backfillJob !== undefined) backfillJob.abort.abort();
+  }
+
+  async function backfill(query: InsightsQuery, signal?: AbortSignal): Promise<InsightsBackfillResult> {
+    if (disposed) return { processedSessions: 0, remainingSessions: 0, skippedSessions: 0, warnings: ['Insights history is unavailable'] };
+    if (backfillJob?.status === 'running') return { processedSessions: 0, remainingSessions: 0, skippedSessions: 0, warnings: ['Backfill is already active or disposed'] };
+    const job = beginBackfill(query, signal);
+    backfillJob = job;
+    await job.promise;
+    return backfillResult(job);
+  }
+
+  return { read, backfill, startBackfill, backfillStatus, cancelBackfill, connect() {
     try { projections(); } catch { /* A later read can retry a mounting service. */ }
   }, async dispose() {
     disposed = true;
     const previous = registered;
     registered = undefined;
     cells.clear();
+    if (backfillJob?.status === 'running') backfillJob.abort.abort();
+    backfillJob = undefined;
     try { await previous?.release(); } finally { await store.close(); }
   } };
 }

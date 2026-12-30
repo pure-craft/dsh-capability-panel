@@ -248,5 +248,6 @@ export function insightsBackfillUrl(sessionId: string | undefined, scope: 'works
   if (selection.days !== null) params.set('days', String(selection.days));
   if (selection.sessions !== 'all') params.set('sessionKind', selection.sessions);
   if (selection.presetId !== null) params.set('preset', selection.presetId);
+  if (selection.limit !== null) params.set('limit', String(selection.limit));
   return `/api/capability-panel/insights/backfill?${params.toString()}`;
 }

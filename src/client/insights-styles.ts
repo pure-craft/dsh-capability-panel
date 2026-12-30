@@ -195,6 +195,7 @@ export const INSIGHTS_CSS = [
   '.ci-insights-mode-trigger:hover,.ci-insights-mode-trigger[aria-expanded="true"]{border-color:var(--dsw-alias-border-l3,rgba(0,0,0,.16));background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}',
   '.ci-insights-mode-trigger[aria-expanded="true"]{border-color:rgba(65,118,230,.45);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 45%,transparent)}',
   '.ci-insights-mode-option{display:inline-flex;align-items:center;gap:6px;min-width:0}',
+  '.ci-insights-mode-filter .ci-insights-mode-menu{width:min(360px,calc(100vw - 24px));max-width:min(360px,calc(100vw - 24px))}',
   '.ci-insights-mode-trigger .ci-tag-removed{flex:none}',
   '.ci-insights-mode-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.ci-insights-mode-chevron{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary,#81858c);transition:transform .15s ease}',

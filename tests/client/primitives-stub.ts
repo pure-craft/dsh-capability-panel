@@ -80,11 +80,12 @@ export function Menu(props: {
   side?: string;
   autoFocus?: boolean;
   className?: string;
+  listClassName?: string;
 }): React.ReactElement {
   return React.createElement('span', { className: props.className },
     props.anchor,
     props.open
-      ? React.createElement('div', { role: 'menu' },
+      ? React.createElement('div', { role: 'menu', className: props.listClassName },
         (props.items ?? []).map((item) => React.createElement('button', {
           key: item.id,
           type: 'button',

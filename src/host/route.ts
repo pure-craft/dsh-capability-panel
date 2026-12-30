@@ -1,8 +1,8 @@
 import { StringDecoder } from 'node:string_decoder';
 import { CLI_CONNECTORS_PATH, CLI_MAX_DOCUMENT_BYTES, CLI_PATH, CLI_PLUGINS_PATH } from '../cli-contract.js';
 import { decodeCliDocument } from '../cli-wire.js';
-import type { InsightsBackfillResult, InsightsPayload, InsightsQuery } from '../insights-contract.js';
-import { isInsightsRange } from '../insights-contract.js';
+import type { InsightsBackfillStatus, InsightsPayload, InsightsQuery } from '../insights-contract.js';
+import { INSIGHTS_BACKFILL_LIMIT_MAX, isInsightsRange } from '../insights-contract.js';
 import type { ToolkitSettingsAccess } from './settings-scope.js';
 import { buildPayload, EMPTY_STATE, parentDir } from './catalog.js';
 import type { CapabilityController } from './capabilities.js';
@@ -121,7 +121,9 @@ function validateToggle(sessionId: string | null, body: unknown): { sessionId: s
 
 export interface InsightsRoutes {
   read(query: InsightsQuery): Promise<InsightsPayload>;
-  backfill(query: InsightsQuery): Promise<InsightsBackfillResult>;
+  startBackfill(query: InsightsQuery): InsightsBackfillStatus;
+  backfillStatus(): InsightsBackfillStatus;
+  cancelBackfill(): void;
 }
 
 export function createRouteHandler(
@@ -193,6 +195,20 @@ export function createRouteHandler(
         json(res, 200, { insightsEntry: scope.get().insightsEntry ?? true });
         return;
       }
+      if (url.pathname === `${ROUTE}/insights/backfill/status`) {
+        if (req.method !== 'GET') { json(res, 405, { error: 'method not allowed' }); return; }
+        if (insights === undefined) throw new HttpError(503, 'insights unavailable');
+        json(res, 200, insights.backfillStatus());
+        return;
+      }
+      if (url.pathname === `${ROUTE}/insights/backfill/cancel`) {
+        if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return; }
+        if (!validatePresetContentType(req, res)) return;
+        if (insights === undefined) throw new HttpError(503, 'insights unavailable');
+        insights.cancelBackfill();
+        json(res, 200, insights.backfillStatus());
+        return;
+      }
       if (url.pathname === `${ROUTE}/insights` || url.pathname === `${ROUTE}/insights/backfill`) {
         const backfill = url.pathname.endsWith('/backfill');
         if (req.method !== (backfill ? 'POST' : 'GET')) {
@@ -231,14 +247,18 @@ export function createRouteHandler(
         if (limitRaw !== undefined) {
           if (!backfill || !/^[1-9]\d*$/.test(limitRaw)) throw new ClientRequestError('invalid backfill limit');
           const parsed = Number(limitRaw);
-          if (!Number.isSafeInteger(parsed) || parsed > 20) throw new ClientRequestError('invalid backfill limit');
+          if (!Number.isSafeInteger(parsed) || parsed > INSIGHTS_BACKFILL_LIMIT_MAX) throw new ClientRequestError('invalid backfill limit');
           limit = parsed;
         }
         const query: InsightsQuery = { scope: requestedScope, ...(range === undefined ? {} : { range }),
           ...(sessionId ? { sessionId } : {}), ...(presetId === null ? {} : { presetId }),
           ...(days === undefined ? {} : { days }), ...(sessionKindRaw === undefined ? {} : { sessionKind: sessionKindRaw }),
           ...(limit === undefined ? {} : { limit }) };
-        json(res, 200, backfill ? await insights.backfill(query) : await insights.read(query));
+        if (backfill) {
+          json(res, 200, insights.startBackfill(query));
+          return;
+        }
+        json(res, 200, await insights.read(query));
         return;
       }
       if (url.pathname === `${ROUTE}/presets`) {

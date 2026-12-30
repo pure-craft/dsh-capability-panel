@@ -7,9 +7,10 @@ import { IconSearch } from './icons.js';
  * Filtering and selection stay with the caller; the primitive owns the popup,
  * keyboard walk, outside dismissal and focus return.
  */
-export function FilterPicker({ open, onOpenChange, anchor, items, selectedId, onSelect }: {
+export function FilterPicker({ open, onOpenChange, anchor, items, selectedId, onSelect, listClassName }: {
   open: boolean; onOpenChange: (open: boolean) => void; anchor: React.ReactElement;
   items: { id: string; label: React.ReactNode }[]; selectedId?: string; onSelect: (id: string) => void;
+  listClassName?: string;
 }): React.ReactElement {
   return React.createElement(Menu, {
     open,
@@ -25,6 +26,7 @@ export function FilterPicker({ open, onOpenChange, anchor, items, selectedId, on
     side: 'bottom',
     autoFocus: true,
     className: 'ci-menu-anchor',
+    ...(listClassName === undefined ? {} : { listClassName }),
   });
 }
 

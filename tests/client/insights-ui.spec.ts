@@ -150,6 +150,7 @@ describe('insights KPI actions', () => {
     expect(opened).toContain('aria-expanded="true"');
     expect(opened).toContain('aria-label="模式：标准模式"');
     expect(opened).toContain('role="menu"');
+    expect(opened).toContain('class="ci-insights-mode-menu"');
     expect(opened).toContain('role="menuitem"');
     expect(opened).toMatch(/aria-checked="true"[^>]*><span[^>]*>标准模式<\/span>/);
     expect(opened).toContain('全部模式');

@@ -95,14 +95,12 @@ describe('insights controller', () => {
     expect(usageOf(await controller.read(allTime), 'base', 'tools', 'read')).toMatchObject({ count: 2100 });
     expect(await controller.read(recent)).toMatchObject({ modes: [], coverage: { complete: false, indexedSessions: 0, unknown: true } });
     expect(f.read).not.toHaveBeenCalled();
-    expect(await controller.backfill(recent)).toMatchObject({ remainingSessions: 1, skippedSessions: 0, processedSessions: 0 });
-    expect(usageOf(await controller.read(allTime), 'base', 'tools', 'read')?.count).toBe(2100);
-    expect(await controller.read(recent)).toMatchObject({ modes: [], coverage: { complete: false, indexedSessions: 1, unknown: true } });
-    expect(await controller.backfill(recent)).toMatchObject({ remainingSessions: 0, processedSessions: 1 });
+    expect(await controller.backfill(recent)).toMatchObject({ remainingSessions: 0, skippedSessions: 0, processedSessions: 1 });
     const done = await controller.read(recent);
     expect(usageOf(done, 'base', 'tools', 'read')).toMatchObject({ count: 1 });
     expect(done.coverage).toMatchObject({ complete: true, indexedSessions: 1, unknown: false });
     expect(values.get('one')).toMatchObject({ revision: 'r', complete: true, next: 2100 });
+    expect(await controller.backfill(recent)).toMatchObject({ remainingSessions: 0, skippedSessions: 1, processedSessions: 0 });
     await controller.dispose();
     expect(domainClose).toHaveBeenCalledOnce();
   });
@@ -262,20 +260,52 @@ describe('insights controller', () => {
     expect((await controller.backfill(query)).warnings[0]).toContain('unavailable');
   });
 
-  it('bounds session visits and discards changing or missing sources', async () => {
+  it('runs a background job with progress status and drops sessions that disappear', async () => {
     const f = fixture(0);
-    f.services['sessionQuery'] = { listSessions: () => Promise.resolve(Array.from({ length: 22 }, (_, i) => ({ header: { ...f.header, id: String(i) } }))) };
+    const headers = Array.from({ length: 22 }, (_, index) => ({ ...f.header, id: String(index) }));
+    const list = vi.fn(() => Promise.resolve(headers.map(header => ({ header }))));
+    f.services['sessionQuery'] = { listSessions: list };
     const controller = createInsightsController(f.ctx);
-    expect((await controller.backfill(query)).remainingSessions).toBe(2);
+    expect(controller.backfillStatus()).toMatchObject({ status: 'done', processedSessions: 0, remainingSessions: 0 });
+    expect(controller.startBackfill({ ...query, limit: 20 })).toMatchObject({ status: 'running', processedSessions: 0, remainingSessions: 0 });
+    await vi.waitFor(() => {
+      expect(controller.backfillStatus()).toMatchObject({ status: 'done', processedSessions: 20, remainingSessions: 2 });
+    });
+    expect(list).toHaveBeenCalledTimes(1);
     f.services['sessionQuery'] = { listSessions: () => Promise.resolve([{ header: f.header }]) };
-    let revision = 0;
-    f.services['sessionPersistence'] = { stat: () => Promise.resolve({ revision: String(revision++) }), open: () => Promise.resolve({ header: f.header, inheritedEventCount: 0, read: f.read, close: f.close }) };
-    expect((await controller.backfill(query)).processedSessions).toBe(0);
     f.services['sessionPersistence'] = { stat: () => Promise.resolve(undefined) };
-    expect((await controller.backfill(query)).remainingSessions).toBe(1);
+    expect(controller.startBackfill(query)).toMatchObject({ status: 'running' });
+    await vi.waitFor(() => {
+      expect(controller.backfillStatus()).toMatchObject({ status: 'done', processedSessions: 0, remainingSessions: 0, skippedSessions: 0 });
+    });
+    expect(list).toHaveBeenCalledTimes(1);
     f.services['sessionProjections'] = { register: () => () => {}, stateOf: () => undefined };
     f.services['agents'] = { get: () => ({ session: { header: f.header, seq: 0 } }) };
     expect((await controller.read(query)).coverage.unknown).toBe(true);
+  });
+
+  it('cancels, replaces and disposes active background jobs', async () => {
+    const f = fixture();
+    const controller = createInsightsController(f.ctx);
+    controller.cancelBackfill();
+    expect(controller.startBackfill({ ...query, limit: 10 })).toMatchObject({ status: 'running' });
+    controller.cancelBackfill();
+    expect(controller.startBackfill({ ...query, limit: 10 })).toMatchObject({ status: 'running' });
+    await vi.waitFor(() => { expect(controller.backfillStatus().status).toBe('done'); });
+    expect(controller.startBackfill(query)).toMatchObject({ status: 'running' });
+    await controller.dispose();
+    expect(controller.startBackfill(query)).toMatchObject({ status: 'done', warnings: [expect.stringContaining('unavailable')] });
+  });
+
+  it('retries a session when its revision changes mid-read', async () => {
+    const f = fixture(0);
+    let statCalls = 0;
+    f.services['sessionPersistence'] = {
+      stat: vi.fn(() => Promise.resolve({ revision: String(statCalls++) })),
+      open: () => Promise.resolve({ header: f.header, inheritedEventCount: 0, read: f.read, close: f.close }),
+    };
+    const controller = createInsightsController(f.ctx);
+    expect(await controller.backfill(query)).toMatchObject({ processedSessions: 0, remainingSessions: 1 });
   });
 
   it('contains overlapping backfills and service replacement', async () => {
@@ -312,19 +342,62 @@ describe('insights controller', () => {
     await controller.dispose();
   });
 
-  it('backfills bounded pages, resumes and skips already indexed sessions', async () => {
+  it('indexes each session to completion and skips already indexed sessions later', async () => {
     const f = fixture(2100);
     const controller = createInsightsController(f.ctx);
-    expect((await controller.backfill(query)).remainingSessions).toBe(1);
-    expect(f.read).toHaveBeenCalledTimes(20);
-    expect(usageOf(await controller.read({ ...query, range: 'all' }), 'base', 'tools', 'read')?.count).toBe(2000);
     expect(await controller.backfill(query)).toMatchObject({ processedSessions: 1, remainingSessions: 0, skippedSessions: 0 });
+    expect(f.read).toHaveBeenCalledTimes(22);
     expect(usageOf(await controller.read({ ...query, range: 'all' }), 'base', 'tools', 'read')?.count).toBe(2100);
     expect((await controller.read({ ...query, range: 'all' })).coverage.complete).toBe(true);
     const calls = f.read.mock.calls.length;
     expect(await controller.backfill(query)).toMatchObject({ processedSessions: 0, remainingSessions: 0, skippedSessions: 1 });
     expect(f.read).toHaveBeenCalledTimes(calls);
-    expect(f.close).toHaveBeenCalledTimes(2);
+    expect(f.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumes a partially indexed session after abort without rereading earlier chunks', async () => {
+    const f = fixture(250);
+    const abort = new AbortController();
+    const originalRead = f.read.getMockImplementation()!;
+    let first = true;
+    f.read.mockImplementation(async (offset: number, length: number) => {
+      const result = await originalRead(offset, length);
+      if (first) { first = false; abort.abort(); }
+      return result;
+    });
+    const controller = createInsightsController(f.ctx);
+    expect(await controller.backfill(query, abort.signal)).toMatchObject({ processedSessions: 0, remainingSessions: 1 });
+    expect(f.read).toHaveBeenCalledTimes(1);
+    f.read.mockImplementation(originalRead);
+    expect(await controller.backfill(query)).toMatchObject({ processedSessions: 1, remainingSessions: 0 });
+    expect(f.read).toHaveBeenCalledTimes(3);
+    expect(usageOf(await controller.read({ ...query, range: 'all' }), 'base', 'tools', 'read')?.count).toBe(250);
+  });
+
+  it('prefers a dated partial cell over undated legacy history in recent reads', async () => {
+    const f = fixture(250);
+    const abort = new AbortController();
+    const originalRead = f.read.getMockImplementation()!;
+    let first = true;
+    f.read.mockImplementation(async (offset: number, length: number) => {
+      const result = await originalRead(offset, length);
+      if (first) { first = false; abort.abort(); }
+      return result;
+    });
+    const legacy = { tools: {}, skills: {}, inherited: 0, limited: false, presetId: 'base', pending: [] };
+    const values = new Map<string, unknown>([['one', { header: JSON.stringify(f.header), stateVersion: 4, next: 0, state: legacy }]]);
+    f.services['storageDomain'] = {
+      open: () => Promise.resolve({
+        table: () => ({ get: (id: string) => values.get(id), put: (id: string, value: unknown) => { values.set(id, value); return Promise.resolve(); } }),
+        close: () => Promise.resolve(),
+      }),
+    };
+    const controller = createInsightsController(f.ctx);
+    await controller.backfill(query, abort.signal);
+    const recent = await controller.read({ ...query, range: '7d' });
+    expect(recent.modes).toEqual([]);
+    expect(recent.coverage.complete).toBe(false);
+    await controller.dispose();
   });
 
   it('caps sessions per backfill request so the UI can choose a smaller range', async () => {
@@ -372,8 +445,64 @@ describe('insights controller', () => {
     };
     const manyController = createInsightsController(many.ctx);
     expect(await manyController.backfill({ ...query, limit: 100 })).toMatchObject({
-      processedSessions: 20, remainingSessions: 2,
+      processedSessions: 22, remainingSessions: 0,
     });
+  });
+
+  it('bounds concurrent session reads and processes sessions in parallel waves', async () => {
+    const f = fixture(0);
+    const headers = Array.from({ length: 10 }, (_, index) => ({ id: `c${index}`, cwd: '/work', agentPreset: 'base' }));
+    let active = 0;
+    let peak = 0;
+    const opened: string[] = [];
+    f.services['sessionQuery'] = { listSessions: () => Promise.resolve(headers.map(header => ({ header }))) };
+    f.services['sessionPersistence'] = {
+      stat: vi.fn(() => Promise.resolve({ revision: 'r' })),
+      open: vi.fn((id: string) => {
+        const header = headers.find(item => item.id === id)!;
+        active++;
+        peak = Math.max(peak, active);
+        opened.push(id);
+        return Promise.resolve({
+          header, inheritedEventCount: 0,
+          read: vi.fn(async () => {
+            await new Promise(resolve => setTimeout(resolve, 5));
+            return { events: [{ type: 'tool/call', seq: 0, time: 1, data: { name: 'read' } }] };
+          }),
+          close: vi.fn(() => { active--; return Promise.resolve(); }),
+        });
+      }),
+    };
+    const controller = createInsightsController(f.ctx);
+    const result = await controller.backfill(query);
+    expect(result).toMatchObject({ processedSessions: 10, remainingSessions: 0 });
+    expect(peak).toBe(4);
+    expect(opened).toHaveLength(10);
+  });
+
+  it('stops scheduling remaining waves when aborted during a batch', async () => {
+    const f = fixture(0);
+    const headers = Array.from({ length: 8 }, (_, index) => ({ id: `a${index}`, cwd: '/work', agentPreset: 'base' }));
+    const abort = new AbortController();
+    let openedCount = 0;
+    f.services['sessionQuery'] = { listSessions: () => Promise.resolve(headers.map(header => ({ header }))) };
+    f.services['sessionPersistence'] = {
+      stat: vi.fn(() => Promise.resolve({ revision: 'r' })),
+      open: vi.fn((id: string) => {
+        openedCount++;
+        abort.abort();
+        const header = headers.find(item => item.id === id)!;
+        return Promise.resolve({
+          header, inheritedEventCount: 0,
+          read: vi.fn(() => Promise.resolve({ events: [] })),
+          close: vi.fn(() => Promise.resolve()),
+        });
+      }),
+    };
+    const controller = createInsightsController(f.ctx);
+    const result = await controller.backfill(query, abort.signal);
+    expect(result).toMatchObject({ processedSessions: 0, remainingSessions: 8 });
+    expect(openedCount).toBe(4);
   });
 
   it('reads live projections and filters preset usage', async () => {

@@ -10,9 +10,8 @@ export const DEFAULT_BACKFILL_SELECTION: BackfillSelection = {
   days: 30, sessions: 'all', presetId: null, limit: 20,
 };
 
-export const BACKFILL_BATCH_LIMIT = 20;
-export const BACKFILL_STALLED_LIMIT = 4;
-export const BACKFILL_MAX_ROUNDS = 500;
+export const BACKFILL_POLL_MS = 400;
+export const BACKFILL_MAX_POLLS = 20_000;
 
 export interface BackfillProgress {
   readonly processed: number;
@@ -24,8 +23,10 @@ export interface RunBackfillOptions {
   readonly baseUrl: string;
   readonly target: number | null;
   readonly isCurrent: () => boolean;
-  readonly request: (url: string) => Promise<unknown>;
+  readonly request: (url: string, init?: RequestInit) => Promise<unknown>;
   readonly onProgress: (progress: BackfillProgress) => void;
+  readonly delay?: () => Promise<void>;
+  readonly maxPolls?: number;
 }
 
 export type BackfillOutcome =
@@ -39,6 +40,14 @@ export type BackfillOutcome =
     readonly warnings: string[];
   };
 
+interface Snapshot {
+  readonly status: 'running' | 'done';
+  readonly processed: number;
+  readonly skipped: number;
+  readonly remaining: number;
+  readonly warnings: string[];
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
@@ -47,39 +56,61 @@ function isNumber(value: unknown): value is number {
   return typeof value === 'number';
 }
 
+function parseSnapshot(value: unknown): Snapshot {
+  if (!isRecord(value)) throw new Error('Invalid backfill response');
+  const status = value['status'];
+  if ((status !== 'running' && status !== 'done')
+    || !isNumber(value['processedSessions']) || !isNumber(value['remainingSessions'])) {
+    throw new Error('Invalid backfill response');
+  }
+  const warningsValue = value['warnings'];
+  return {
+    status,
+    processed: value['processedSessions'],
+    skipped: isNumber(value['skippedSessions']) ? value['skippedSessions'] : 0,
+    remaining: value['remainingSessions'],
+    warnings: Array.isArray(warningsValue)
+      ? warningsValue.filter((warning): warning is string => typeof warning === 'string')
+      : [],
+  };
+}
+
+function waitForNextPoll(): Promise<void> {
+  return new Promise(resolve => { setTimeout(resolve, BACKFILL_POLL_MS); });
+}
+
 /**
- * Drive the bounded backfill protocol: request at most 20 sessions per batch,
- * stop at the chosen target, when history is exhausted, after four rounds
- * without progress, or when the caller is invalidated.
+ * Start one host-side backfill job and poll its progress until it finishes,
+ * the caller is invalidated, or the poll budget is exhausted.
  */
 export async function runBackfill(options: RunBackfillOptions): Promise<BackfillOutcome> {
   const { baseUrl, target, isCurrent, request, onProgress } = options;
-  let processed = 0;
-  let skipped = 0;
-  let remaining = 0;
-  let stalled = 0;
-  let warnings: string[] = [];
-  for (let round = 0; round < BACKFILL_MAX_ROUNDS; round++) {
-    if (!isCurrent()) return { status: 'cancelled' };
-    if (target !== null && processed >= target) break;
-    const batchLimit = target === null ? null : Math.min(BACKFILL_BATCH_LIMIT, target - processed);
-    const value = await request(batchLimit === null ? baseUrl : `${baseUrl}&limit=${batchLimit}`);
-    if (!isRecord(value) || !isNumber(value['processedSessions']) || !isNumber(value['remainingSessions'])) {
-      throw new Error('Invalid backfill response');
-    }
-    const warningsValue = value['warnings'];
-    warnings = Array.isArray(warningsValue)
-      ? warningsValue.filter((warning): warning is string => typeof warning === 'string')
-      : [];
-    processed += value['processedSessions'];
-    skipped = isNumber(value['skippedSessions']) ? value['skippedSessions'] : 0;
-    remaining = value['remainingSessions'];
-    stalled = value['processedSessions'] > 0 ? 0 : stalled + 1;
-    if (!isCurrent()) return { status: 'cancelled' };
-    if (remaining > 0 && (target === null || processed < target)) {
-      onProgress({ processed, skipped, remaining });
-    }
-    if (remaining <= 0 || (target !== null && processed >= target) || stalled >= BACKFILL_STALLED_LIMIT) break;
+  if (!isCurrent()) return { status: 'cancelled' };
+  let snapshot = parseSnapshot(await request(baseUrl, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+  }));
+  if (!isCurrent()) return { status: 'cancelled' };
+  if (snapshot.status === 'running' && (snapshot.remaining > 0 || snapshot.processed > 0)) {
+    onProgress({ processed: snapshot.processed, skipped: snapshot.skipped, remaining: snapshot.remaining });
   }
-  return { status: 'finished', processed, skipped, remaining, reachedTarget: target !== null && processed >= target, warnings };
+  const statusUrl = `${baseUrl.split('?')[0]!}/status`;
+  const delay = options.delay ?? waitForNextPoll;
+  const maxPolls = options.maxPolls ?? BACKFILL_MAX_POLLS;
+  for (let polls = 0; snapshot.status === 'running' && polls < maxPolls; polls++) {
+    await delay();
+    if (!isCurrent()) return { status: 'cancelled' };
+    snapshot = parseSnapshot(await request(statusUrl));
+    if (!isCurrent()) return { status: 'cancelled' };
+    if (snapshot.status === 'running' && (snapshot.remaining > 0 || snapshot.processed > 0)) {
+      onProgress({ processed: snapshot.processed, skipped: snapshot.skipped, remaining: snapshot.remaining });
+    }
+  }
+  return {
+    status: 'finished',
+    processed: snapshot.processed,
+    skipped: snapshot.skipped,
+    remaining: snapshot.remaining,
+    reachedTarget: target !== null && snapshot.processed >= target,
+    warnings: snapshot.warnings,
+  };
 }

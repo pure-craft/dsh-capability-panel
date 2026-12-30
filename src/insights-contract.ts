@@ -54,6 +54,9 @@ export type InsightsRange = '7d' | '30d' | 'all';
 
 export const DEFAULT_INSIGHTS_RANGE: InsightsRange = '30d';
 
+/** Upper bound accepted for an explicit backfill target; omit limit to process the whole selection. */
+export const INSIGHTS_BACKFILL_LIMIT_MAX = 10_000;
+
 export function insightsModeKey(presetId: string | null): string { return presetId ?? ''; }
 
 export function isInsightsRange(value: unknown): value is InsightsRange {
@@ -85,7 +88,7 @@ export interface InsightsQuery {
   readonly days?: number;
   /** Backfill only: skip subagent and side-conversation sessions when 'main'. */
   readonly sessionKind?: 'all' | 'main';
-  /** Maximum unindexed sessions to process in one backfill request. */
+  /** Maximum sessions to complete in one backfill run; omitted processes the whole selection. */
   readonly limit?: number;
 }
 
@@ -94,4 +97,8 @@ export interface InsightsBackfillResult {
   readonly remainingSessions: number;
   readonly skippedSessions: number;
   readonly warnings: readonly string[];
+}
+
+export interface InsightsBackfillStatus extends InsightsBackfillResult {
+  readonly status: 'running' | 'done';
 }

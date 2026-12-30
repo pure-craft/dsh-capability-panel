@@ -105,6 +105,7 @@ export function InsightsModeFilter({ modes, locale, selectedMode, open, onOpenCh
       h('span', { className: `ci-insights-mode-chevron${open ? ' ci-insights-mode-chevron-open' : ''}`, 'aria-hidden': true }, h(IconChevronDown, { size: 12 }))),
       items,
       selectedId: selectedMode,
+      listClassName: 'ci-insights-mode-menu',
       onSelect: (key: string) => { onSelect(key); onOpenChange(false); },
     }));
 }
@@ -838,11 +839,22 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   const [backfillNote, setBackfillNote] = React.useState<string | null>(null);
   const generation = React.useRef(0);
   const actionGeneration = React.useRef(0);
+  const backfillAbort = React.useRef<AbortController | null>(null);
+  const cancelBackfillJob = () => {
+    const abort = backfillAbort.current;
+    if (abort === null) return;
+    backfillAbort.current = null;
+    abort.abort();
+    void getJson('/api/capability-panel/insights/backfill/cancel', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    }).catch(() => {});
+  };
   const requestUrl = insightsUrl(props.sessionId, effectiveScope, range);
   React.useEffect(() => {
     actionGeneration.current += 1;
+    cancelBackfillJob();
     setBackfilling(false); setBackfillPickerOpen(false); setBackfillNote(null); setModeMenuOpen(false);
-    return () => { actionGeneration.current += 1; };
+    return () => { actionGeneration.current += 1; cancelBackfillJob(); };
   }, [props.sessionId, scope]);
   React.useEffect(() => {
     const mine = ++generation.current;
@@ -869,13 +881,14 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
     setBackfilling(true); setError(null);
     setBackfillNote(target === null ? text('backfillLoading') : text('backfillScopedLoading', { count: target }));
     const base = insightsBackfillUrl(props.sessionId, effectiveScope, selection);
+    const abort = new AbortController();
+    backfillAbort.current?.abort();
+    backfillAbort.current = abort;
     void runBackfill({
       baseUrl: base,
       target,
       isCurrent: () => mine === actionGeneration.current,
-      request: url => getJson(url, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
-      }),
+      request: (url, init) => getJson(url, { ...init, signal: abort.signal }),
       onProgress: ({ processed, remaining }) => {
         setBackfillNote(target === null
           ? text('backfillProgress', { processed, remaining })
@@ -896,12 +909,16 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
         setBackfillNote(null);
         setBackfillPickerOpen(false);
       }
-    }).finally(() => { if (mine === actionGeneration.current) setBackfilling(false); });
+    }).finally(() => {
+      if (backfillAbort.current === abort) backfillAbort.current = null;
+      if (mine === actionGeneration.current) setBackfilling(false);
+    });
   };
 
   const closeBackfillDialog = () => {
     if (backfilling) {
       actionGeneration.current += 1;
+      cancelBackfillJob();
       setBackfilling(false);
       setBackfillNote(text('backfillInterrupted'));
       setRevision((previous) => previous + 1);
@@ -972,19 +989,6 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
           onStart: backfill, onCancel: closeBackfillDialog,
         }) : null,
         h(ModeChips, { key: 'modes', modes: currentPayload.modes, locale, selectedMode: activeMode, onSelect: (key: string) => { setMode(key); } }),
-        h('section', { key: 'matrix', className: 'ci-insights-panel' },
-          h('div', { className: 'ci-insights-panel-head ci-insights-panel-head-row' },
-            h('div', { className: 'ci-insights-panel-heading' },
-              h('h3', { className: 'ci-insights-panel-title' }, text('matrixTitle')),
-              h('p', { className: 'ci-insights-message' }, text('matrixHint'))),
-            h('div', { className: 'ci-heat-legend', 'aria-hidden': true },
-              h('span', null, text('heatLow')),
-              ...[1, 2, 3, 4].map(level => h('span', { key: `heat:${level}`, className: `ci-heat-swatch ci-heat-${level}` })),
-              h('span', null, text('heatHigh')))),
-          currentPayload.modes.length === 0 ? h('p', { className: 'ci-insights-message' }, text('empty'))
-            : h(InsightsMatrix, { modes: currentPayload.modes, locale, selectedMode: activeMode, selectedCategory: category,
-              onSelect: (nextMode: string, nextCategory: InsightCategoryFilter) => { setMode(nextMode); setCategory(nextCategory); } }),
-          h('p', { className: 'ci-insights-note' }, text('matrixNote'))),
         h('section', { key: 'detail', className: 'ci-insights-panel' },
           h('div', { className: 'ci-insights-panel-head ci-insights-panel-head-row' },
             h('div', { className: 'ci-insights-panel-heading' },
@@ -1017,6 +1021,19 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
                 onCheckedChange: (enabled) => { void setCapability(sessionId, control.kind, row.name, enabled); },
               });
             } })),
+        h('section', { key: 'matrix', className: 'ci-insights-panel' },
+          h('div', { className: 'ci-insights-panel-head ci-insights-panel-head-row' },
+            h('div', { className: 'ci-insights-panel-heading' },
+              h('h3', { className: 'ci-insights-panel-title' }, text('matrixTitle')),
+              h('p', { className: 'ci-insights-message' }, text('matrixHint'))),
+            h('div', { className: 'ci-heat-legend', 'aria-hidden': true },
+              h('span', null, text('heatLow')),
+              ...[1, 2, 3, 4].map(level => h('span', { key: `heat:${level}`, className: `ci-heat-swatch ci-heat-${level}` })),
+              h('span', null, text('heatHigh')))),
+          currentPayload.modes.length === 0 ? h('p', { className: 'ci-insights-message' }, text('empty'))
+            : h(InsightsMatrix, { modes: currentPayload.modes, locale, selectedMode: activeMode, selectedCategory: category,
+              onSelect: (nextMode: string, nextCategory: InsightCategoryFilter) => { setMode(nextMode); setCategory(nextCategory); } }),
+          h('p', { className: 'ci-insights-note' }, text('matrixNote'))),
         h('section', { key: 'trend', className: 'ci-insights-panel' },
           h('div', { className: 'ci-insights-panel-head' },
             h('h3', { className: 'ci-insights-panel-title' }, text('trendTitle')),
