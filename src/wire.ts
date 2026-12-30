@@ -105,6 +105,8 @@ export function parseInspectorPayload(value: unknown): InspectorPayload | null {
   if (!isRecord(value)) return null;
   const sessionId = value['sessionId'];
   if (sessionId !== null && typeof sessionId !== 'string') return null;
+  const presetId = value['presetId'];
+  if (presetId !== undefined && typeof presetId !== 'string') return null;
   if (!Array.isArray(value['skills']) || !Array.isArray(value['mcp']) || !Array.isArray(value['systemTools'])) {
     return null;
   }
@@ -147,6 +149,7 @@ export function parseInspectorPayload(value: unknown): InspectorPayload | null {
   }
   return {
     sessionId,
+    ...(presetId === undefined ? {} : { presetId }),
     skills,
     mcp,
     systemTools,

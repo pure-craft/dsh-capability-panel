@@ -153,6 +153,12 @@ export interface CliExposureEntry {
 
 export interface InspectorPayload {
   readonly sessionId: string | null;
+  /**
+   * The session's composed Agent preset id, when the host can resolve it.
+   * Optional for compatibility with older hosts; lets the panel align
+   * session-scoped capability usage with the matching preset in insights.
+   */
+  readonly presetId?: string;
   readonly skills: readonly SkillEntry[];
   readonly mcp: readonly McpServerEntry[];
   /**

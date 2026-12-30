@@ -362,6 +362,38 @@ export function insightSuggestions(payload: InsightsPayload, modeKey: string = A
   };
 }
 
+export interface CliUsageView {
+  readonly counts: ReadonlyMap<string, number>;
+  readonly complete: boolean;
+}
+
+/** Insights URL used by the capability panel's CLI tab for its 30-day counts. */
+export function cliUsageUrl(sessionId: string, presetId?: string): string {
+  const params = new URLSearchParams({ scope: 'workspace', range: '30d' });
+  params.set('session', sessionId);
+  if (presetId !== undefined) params.set('preset', presetId);
+  return `/api/capability-panel/insights?${params.toString()}`;
+}
+
+/** Project an insights payload to the CLI call counts shown in the CLI tab. */
+export function cliUsageFromInsights(payload: InsightsPayload, presetId?: string): CliUsageView {
+  const modes = presetId === undefined
+    ? payload.modes
+    : payload.modes.filter(mode => insightsModeKey(mode.presetId) === insightsModeKey(presetId === '' ? null : presetId));
+  const counts = new Map<string, number>();
+  for (const mode of modes) {
+    for (const entry of mode.usage.cli) counts.set(entry.name, (counts.get(entry.name) ?? 0) + entry.count);
+  }
+  return { counts, complete: payload.coverage.complete && !payload.coverage.unknown };
+}
+
+/** Zero is only known when coverage is complete; otherwise absent means unknown. */
+export function cliCallCount(usage: CliUsageView, name: string): number | null {
+  const count = usage.counts.get(name);
+  if (count !== undefined) return count;
+  return usage.complete ? 0 : null;
+}
+
 export function insightsUrl(sessionId: string | undefined, scope: 'workspace' | 'global', range: InsightsRange = DEFAULT_INSIGHTS_RANGE): string {
   const params = new URLSearchParams({ scope });
   if (sessionId !== undefined) params.set('session', sessionId);

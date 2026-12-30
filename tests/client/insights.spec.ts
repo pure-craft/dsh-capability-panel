@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { InspectorPayload } from '../../src/contract.js';
 import type { InsightMode, InsightsPayload } from '../../src/insights-contract.js';
 import {
-  ALL_MODES, filterInsightRows, insightBarPercent, insightModeLabel, insightModeTotal, insightRows, insightSummary, insightTrend,
-  insightsBackfillUrl, insightsUrl, resolveModeKey,
+  ALL_MODES, cliCallCount, cliUsageFromInsights, cliUsageUrl, filterInsightRows, insightBarPercent, insightModeLabel,
+  insightModeTotal, insightRows, insightSummary, insightTrend, insightsBackfillUrl, insightsUrl, resolveModeKey,
 } from '../../src/client/insights-model.js';
 import { insightsEn, insightsZh, insightsText } from '../../src/client/insights-locale.js';
 import { INSIGHTS_CSS } from '../../src/client/insights-styles.js';
@@ -269,5 +269,43 @@ describe('insights localized host-aligned UI', () => {
     expect(INSIGHTS_CSS).toContain('prefers-reduced-motion:reduce');
     expect(INSIGHTS_CSS.replace(/\.ci-capability-page\{[^}]*\}/, '')).not.toMatch(/overflow(?:-y)?\s*:\s*(?:auto|scroll)\b/i);
     expect(INSIGHTS_CSS).not.toMatch(/flex\s*:\s*1\s+1\s+0(?:px|%)?\s*(?:;|})/i);
+  });
+});
+
+describe('CLI tab usage projection', () => {
+  it('builds workspace 30-day URLs with and without a preset filter', () => {
+    expect(cliUsageUrl('a&b')).toBe('/api/capability-panel/insights?scope=workspace&range=30d&session=a%26b');
+    expect(cliUsageUrl('s 1', 'alpha')).toBe('/api/capability-panel/insights?scope=workspace&range=30d&session=s+1&preset=alpha');
+    expect(cliUsageUrl('s', '')).toBe('/api/capability-panel/insights?scope=workspace&range=30d&session=s&preset=');
+  });
+
+  it('projects counts for one preset or all modes and keeps incomplete zeroes unknown', () => {
+    const cli = (name: string, count: number): InsightMode['usage']['cli'][number] =>
+      ({ name, count, lastUsed: 1, removed: false });
+    const withCli = mode({
+      presetId: 'beta',
+      usage: { ...beta.usage, cli: [cli('git', 2), cli('flash', 1)] },
+    });
+    const other = mode({
+      presetId: 'alpha',
+      usage: { ...alpha.usage, cli: [cli('flash', 3)] },
+    });
+    const data: InsightsPayload = { ...payload, presetId: null, modes: [withCli, other, gamma] };
+    const single = cliUsageFromInsights(data, 'beta');
+    expect(single.complete).toBe(true);
+    expect(Object.fromEntries(single.counts)).toEqual({ git: 2, flash: 1 });
+    expect(cliCallCount(single, 'git')).toBe(2);
+    expect(cliCallCount(single, 'missing')).toBe(0);
+
+    const all = cliUsageFromInsights(data);
+    expect(Object.fromEntries(all.counts)).toEqual({ git: 2, flash: 4 });
+    expect(Object.fromEntries(cliUsageFromInsights(data, '').counts)).toEqual({});
+
+    const partial = cliUsageFromInsights({ ...data, coverage: { ...data.coverage, complete: false } }, 'beta');
+    expect(partial.complete).toBe(false);
+    expect(cliCallCount(partial, 'git')).toBe(2);
+    expect(cliCallCount(partial, 'missing')).toBeNull();
+    const unknown = cliUsageFromInsights({ ...data, coverage: { ...data.coverage, unknown: true } }, 'beta');
+    expect(unknown.complete).toBe(false);
   });
 });

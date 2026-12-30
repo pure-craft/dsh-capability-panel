@@ -60,6 +60,13 @@ describe('rejection paths, the version-skew defence', () => {
     }
   });
 
+  it('carries the session preset id through when present and rejects non-string values', () => {
+    const withPreset = { ...validPayload(), presetId: 'alpha' };
+    expect(parseInspectorPayload(withPreset)?.presetId).toBe('alpha');
+    expect(parseInspectorPayload(validPayload())).not.toHaveProperty('presetId');
+    expect(parseInspectorPayload({ ...validPayload(), presetId: 42 })).toBeNull();
+  });
+
   it('carries the reserved flag through when present, and omits it otherwise', () => {
     const reserved = withField('systemTools', [
       { name: 'run_code', label: 'run_code', enabled: true, reserved: true },

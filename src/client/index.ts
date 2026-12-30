@@ -36,6 +36,8 @@ import { resetPresetTools } from './preset-store.js';
 import { openPreviewResource } from './preview.js';
 import { InsightsSection, INSIGHTS_CSS } from './insights.js';
 import { insightsText } from './insights-locale.js';
+import { parseInsightsPayload } from '../insights-wire.js';
+import { cliCallCount, cliUsageFromInsights, cliUsageUrl, type CliUsageView } from './insights-model.js';
 
 const ROUTE = '/api/capability-panel';
 
@@ -226,6 +228,12 @@ export function apply(ctx: SlotContext): void {
       // Which server is mid-reconnect: its button spins and disables until the
       // request settles, so a click reads as "starting" not "nothing happened".
       const [reconnecting, setReconnecting] = react.useState<string | null>(null);
+      const [cliUsage, setCliUsage] = react.useState<{
+        readonly key: string;
+        readonly loading: boolean;
+        readonly error: boolean;
+        readonly usage: CliUsageView | null;
+      } | null>(null);
       const sessionId = props.sessionId ?? null;
 
       // Refetch when the panel opens rather than polling: the answer is only
@@ -249,6 +257,29 @@ export function apply(ctx: SlotContext): void {
       const normalizedQuery = query.trim();
       const filtering = normalizedQuery !== '';
       const payload = snap.payload;
+      const presetId = payload?.presetId;
+      const cliUsageWanted = snap.open && !showInsights && tab === 'cli' && sessionId !== null && payload !== null;
+      const cliUsageKey = `${sessionId ?? ''}:${presetId ?? ''}`;
+      react.useEffect(() => {
+        if (!cliUsageWanted || sessionId === null) return;
+        let cancelled = false;
+        setCliUsage({ key: cliUsageKey, loading: true, error: false, usage: null });
+        void fetch(cliUsageUrl(sessionId, presetId), { credentials: 'same-origin' })
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return parseInsightsPayload(await response.json());
+          })
+          .then((data) => {
+            if (!cancelled) {
+              setCliUsage({ key: cliUsageKey, loading: false, error: false, usage: cliUsageFromInsights(data, presetId) });
+            }
+          })
+          .catch(() => {
+            if (!cancelled) setCliUsage({ key: cliUsageKey, loading: false, error: true, usage: null });
+          });
+        return () => { cancelled = true; };
+      }, [cliUsageWanted, cliUsageKey, sessionId, presetId]);
+      const cliUsageEntry = cliUsage !== null && cliUsage.key === cliUsageKey ? cliUsage : null;
       const skillSourceLabel = (skill: SkillEntry): string => {
         const key = `source.${skill.source}`;
         const translated = t(key);
@@ -454,6 +485,12 @@ export function apply(ctx: SlotContext): void {
       // A blocked attempt is the strongest signal a toggle gives: the agent
       // still reached for the capability after the user turned it off.
       const blockedChip = (count: number) => (count > 0 ? chip(t('blocked.count', { count }), TOK.error) : null);
+      const cliUsageChip = (name: string) => {
+        if (cliUsageEntry === null || cliUsageEntry.usage === null) return null;
+        const count = cliCallCount(cliUsageEntry.usage, name);
+        if (count === null) return chip(t('cli.callsUnknown'), TOK.textTertiary);
+        return chip(t('cli.calls', { count }), count > 0 ? TOK.info : TOK.textTertiary);
+      };
 
       const metaText = (text: string) =>
         h(
@@ -825,7 +862,7 @@ export function apply(ctx: SlotContext): void {
           true,
           entry.name,
           entry.usage,
-          [],
+          [cliUsageChip(entry.name)],
           ROW_ROOT_CLASS,
           cliLabel(entry),
           cliRowIcon(),
@@ -882,11 +919,21 @@ export function apply(ctx: SlotContext): void {
       const systemBody = systemTools.length === 0 && payload !== null && !snap.loading
         ? emptyNote(t(filtering ? 'empty.match' : 'empty.system'))
         : h('div', {}, ...systemTools.map(systemRow));
+      const cliUsageHint = cli.length === 0 ? null
+        : cliUsageEntry === null ? (cliUsageWanted ? t('cli.callsLoading') : null)
+        : cliUsageEntry.error ? t('cli.callsUnavailable')
+        : cliUsageEntry.usage === null ? (cliUsageEntry.loading ? t('cli.callsLoading') : t('cli.callsUnavailable'))
+        : cliUsageEntry.usage.complete ? t('cli.callsHint') : t('cli.callsPartial');
       const cliBody = cli.length === 0 && payload !== null && !snap.loading
         ? emptyNote(t(filtering ? 'empty.match' : payload.cli === undefined ? 'empty.cliUnavailable' : 'empty.cli'))
         : h('div', {},
             ...(cli.length > 0
-              ? [h('div', { key: 'cli-hint', style: { marginBottom: '4px', color: TOK.textTertiary } }, t('cli.exposedHint'))]
+              ? [
+                  h('div', { key: 'cli-hint', style: { marginBottom: cliUsageHint === null ? '4px' : '2px', color: TOK.textTertiary } }, t('cli.exposedHint')),
+                  cliUsageHint === null
+                    ? null
+                    : h('div', { key: 'cli-usage-hint', style: { marginBottom: '4px', color: TOK.textTertiary, fontSize: '11px' } }, cliUsageHint),
+                ]
               : []),
             ...cli.map(cliRow));
       const activePanel = tab === 'skills' ? skillsBody : tab === 'cli' ? cliBody : tab === 'mcp' ? mcpBody : systemBody;

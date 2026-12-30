@@ -413,6 +413,7 @@ export async function buildPayload(
   const skills: SkillEntry[] = decideStates(available, logFacts.loads, logFacts.shadowed, disabledSkills, logFacts.pruned);
   return {
     sessionId,
+    ...(presetId === undefined ? {} : { presetId }),
     skills,
     mcp: readMcp(
       services,

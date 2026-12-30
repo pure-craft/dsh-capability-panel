@@ -750,6 +750,7 @@ describe('session payload CLI exposure', () => {
     };
     const pluginCli = { list: () => [{ packageName: '@acme/dsh-plugin', name: 'plugin-cli', usage: 'Plugin usage' }] };
     const payload = await buildPayload(services as never, 's1', EMPTY_STATE, {}, { settingsAccess, pluginCli });
+    expect(payload.presetId).toBe('alpha');
     expect(payload.cli).toEqual([
       { name: 'local-cli', usage: 'Local usage', source: 'local' },
       { name: 'plugin-cli', usage: 'Plugin usage', source: 'plugin', packageName: '@acme/dsh-plugin' },
@@ -759,5 +760,6 @@ describe('session payload CLI exposure', () => {
   it('returns no CLI exposure for a sessionless payload', async () => {
     const payload = await buildPayload({ get: () => undefined } as never, null, EMPTY_STATE);
     expect(payload.cli).toEqual([]);
+    expect(payload).not.toHaveProperty('presetId');
   });
 });
