@@ -568,6 +568,64 @@ describe('insights controller', () => {
     expect(domainClose).toHaveBeenCalledTimes(2);
   });
 
+  it('skips revision stats for closed sessions from the listing', async () => {
+    const f = fixture();
+    const values = new Map<string, unknown>();
+    f.services['storageDomain'] = {
+      open: () => Promise.resolve({
+        table: () => ({
+          get: (id: string) => values.get(id),
+          put: (id: string, value: unknown) => { values.set(id, value); return Promise.resolve(); },
+        }),
+        close: () => Promise.resolve(),
+      }),
+    };
+    const writer = createInsightsController(f.ctx);
+    await writer.backfill(query);
+    const cellStat = vi.fn(() => Promise.reject(new Error('stat should be skipped')));
+    f.services['sessionPersistence'] = { stat: cellStat };
+    f.services['sessionQuery'] = { listSessions: () => Promise.resolve([{ header: f.header, live: false }]) };
+    const cached = await writer.read({ ...query, range: 'all' });
+    expect(usageOf(cached, 'base', 'tools', 'read')?.count).toBe(2);
+    expect(cached.warnings).toEqual([]);
+    expect(cellStat).not.toHaveBeenCalled();
+    await writer.dispose();
+
+    const stat = vi.fn(() => Promise.reject(new Error('stat should be skipped')));
+    f.services['sessionPersistence'] = { stat };
+    const stored = await createInsightsController(f.ctx).read({ ...query, range: 'all' });
+    expect(usageOf(stored, 'base', 'tools', 'read')?.count).toBe(2);
+    expect(stored.coverage).toMatchObject({ complete: true, indexedSessions: 1 });
+    expect(stored.warnings).toEqual([]);
+    expect(stat).not.toHaveBeenCalled();
+
+    const cellFixture = fixture();
+    const abort = new AbortController();
+    const events = Array.from({ length: 100 }, (_, seq): InsightsEvent => ({ type: 'tool/call', seq, time: seq, data: { name: 'read' } }));
+    let reads = 0;
+    cellFixture.services['sessionPersistence'] = {
+      stat: vi.fn(() => Promise.resolve({ revision: 'r' })),
+      open: () => Promise.resolve({
+        header: cellFixture.header, inheritedEventCount: 0,
+        read: () => {
+          if (reads++ === 0) { abort.abort(); return Promise.resolve({ events }); }
+          return Promise.resolve({ events: [] });
+        },
+        close: vi.fn(async () => {}),
+      }),
+    };
+    const cellController = createInsightsController(cellFixture.ctx);
+    await cellController.backfill(query, abort.signal);
+    const partialStat = vi.fn(() => Promise.reject(new Error('stat should be skipped')));
+    cellFixture.services['sessionPersistence'] = { stat: partialStat };
+    cellFixture.services['sessionQuery'] = { listSessions: () => Promise.resolve([{ header: cellFixture.header, live: false }]) };
+    const partial = await cellController.read({ ...query, range: 'all' });
+    expect(usageOf(partial, 'base', 'tools', 'read')?.count).toBe(100);
+    expect(partial.coverage).toMatchObject({ complete: false, indexedSessions: 1 });
+    expect(partial.warnings).toEqual([]);
+    expect(partialStat).not.toHaveBeenCalled();
+  });
+
   it('labels historical usage as removed when the preset or capability no longer exists', async () => {
     const f = fixture(0);
     const header = { ...f.header, agentPreset: 'base' };
@@ -582,11 +640,19 @@ describe('insights controller', () => {
     const state = events.reduce(applyInsights, initInsights(header, 0));
     withLive(f, { one: state });
     const catalog: PresetToolPayload = { writable: false, presets: [
-      { id: 'base', name: '标准模式', skills: [{ name: 'loaded', enabled: true }],
-        mcp: [{ server: 'm', enabled: true, tools: [{ name: 'mcp__m__t', label: 't', enabled: true }] }],
+      { id: 'base', name: '标准模式', skills: [
+        { name: 'loaded', enabled: true }, { name: 'disabled-skill', enabled: false },
+      ],
+        mcp: [
+          { server: 'm', enabled: true, tools: [
+            { name: 'mcp__m__t', label: 't', enabled: true }, { name: 'mcp__m__disabled', label: 'd', enabled: false },
+          ] },
+          { server: 'off', enabled: false, tools: [{ name: 'mcp__off__t', label: 'o', enabled: true }] },
+        ],
         systemTools: [
           { name: 'read', label: 'Read', enabled: true }, { name: 'bash', label: 'bash', enabled: true },
           { name: 'skill', label: 'skill', enabled: true }, { name: 'mcp__m__x', label: 'x', enabled: true },
+          { name: 'disabled-tool', label: 'Disabled', enabled: false },
         ] },
       { id: 'broken', name: 'Broken', broken: 'mount failed', skills: [], mcp: [], systemTools: [] },
       { id: 'zero', name: 'Zero', skills: [], mcp: [], systemTools: [] },
@@ -602,7 +668,11 @@ describe('insights controller', () => {
     expect(usageOf(payload, 'base', 'mcp', 'mcp__m__old')?.removed).toBe(true);
     expect(usageOf(payload, 'base', 'skills', 'oldskill')?.removed).toBe(true);
     expect(usageOf(payload, 'base', 'cli', 'git')?.removed).toBe(false);
-    expect(base?.inventory).toEqual({ tools: ['read'], mcp: ['mcp__m__t'], skills: ['loaded'], cli: ['git'] });
+    expect(base?.inventory).toEqual({
+      tools: ['read', 'disabled-tool'], mcp: ['mcp__m__t', 'mcp__m__disabled', 'mcp__off__t'],
+      skills: ['loaded', 'disabled-skill'], cli: ['git'],
+      enabled: { tools: ['read'], mcp: ['mcp__m__t'], skills: ['loaded'], cli: ['git'] },
+    });
     expect(modeOf(payload, 'broken')).toMatchObject({ available: false, inventory: null, totals: { skills: 0, mcp: 0, tools: 0, cli: 0 } });
     expect(modeOf(payload, 'zero')).toMatchObject({ available: true, inventory: { tools: [], mcp: [], skills: [], cli: [] } });
     const goneHeader = { ...f.header, id: 'gone', agentPreset: 'gone' };

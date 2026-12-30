@@ -14,8 +14,10 @@ import { capabilitySwitch } from './switch.js';
 import { IconChevronDown } from './icons.js';
 import { insightsText } from './insights-locale.js';
 import {
-  ALL_MODES, filterInsightRows, insightModeLabel, insightModeTotal, insightRows, insightSummary, insightTrend,
-  insightsBackfillUrl, insightsUrl, resolveModeKey, type InsightCategoryFilter, type InsightOrder, type InsightRow, type InsightTrendPoint,
+  ALL_MODES, INSIGHT_SUGGESTION_MAX_IDLE, INSIGHT_SUGGESTION_MIN_SESSIONS,
+  filterInsightRows, insightModeLabel, insightModeTotal, insightRows, insightSuggestions, insightSummary, insightTrend,
+  insightsBackfillUrl, insightsUrl, resolveModeKey, type InsightCategoryFilter, type InsightIdleSuggestion, type InsightOrder,
+  type InsightRow, type InsightSuggestionReport, type InsightTrendPoint,
 } from './insights-model.js';
 import { DEFAULT_BACKFILL_SELECTION, runBackfill } from './insights-backfill.js';
 import type { BackfillSelection } from './insights-backfill.js';
@@ -23,6 +25,7 @@ export { INSIGHTS_CSS } from './insights-styles.js';
 
 export interface InsightsSectionProps {
   readonly sessionId?: string;
+  readonly onOpenConfiguration?: (presetId: string) => void;
   readonly initialScope?: 'workspace' | 'global';
   readonly subscribeLocale: (listener: () => void) => () => void;
   readonly getLocaleSnapshot: () => { readonly active: string; readonly revision: number };
@@ -138,6 +141,79 @@ export function InsightsKpis({ summary, locale, backfilling, onBackfill }: {
     }, text(backfilling ? 'backfillBusyShort' : 'backfillShort'))) : labelNode,
     h('span', { className: 'ci-kpi-hint' }, text(hint)));
   }));
+}
+
+export function InsightsSuggestions({ report, locale, onOpenConfiguration }: {
+  report: InsightSuggestionReport;
+  locale: string;
+  onOpenConfiguration?: (presetId: string) => void;
+}): React.ReactElement {
+  const h = React.createElement;
+  const text = (key: string, params?: Record<string, string | number>) => insightsText(locale, key, params);
+  const zh = locale.toLowerCase().startsWith('zh');
+  const listSeparator = zh ? '、' : ', ';
+  const gate = report.idleStatus === 'partial'
+    ? text('suggestionsGatePartial', { indexed: report.coverage.indexedSessions, known: report.coverage.knownSessions })
+    : report.idleStatus === 'insufficient' ? text('suggestionsGateInsufficient', { min: INSIGHT_SUGGESTION_MIN_SESSIONS })
+      : null;
+  const showGate = gate !== null && !(report.idleStatus === 'partial' && report.suggestions.length === 0);
+  const renderSuggestion = (suggestion: InsightIdleSuggestion) => {
+    const percent = Math.round(suggestion.idleCount / suggestion.availableCount * 100);
+    const breakdown = INSIGHT_CATEGORIES
+      .filter(category => suggestion.idleByCategory[category] > 0)
+      .map(category => `${categoryLabel(locale, category)} ${suggestion.idleByCategory[category]}`)
+      .join(' · ');
+    const action = report.idleStatus === 'partial'
+      ? text('suggestionsActionPartial', { mode: suggestion.modeLabel, count: suggestion.idleCount })
+      : text('suggestionsAction', { mode: suggestion.modeLabel, count: suggestion.idleCount });
+    const groups = INSIGHT_CATEGORIES.map((category) => {
+      const names = suggestion.items.filter(item => item.category === category).map(item => item.name);
+      if (names.length === 0) return null;
+      return h('p', { key: category, className: 'ci-suggestion-group' },
+        h('span', { className: 'ci-suggestion-group-label' }, `${categoryLabel(locale, category)} ${names.length}`),
+        h('span', { className: 'ci-suggestion-group-names' }, names.join(listSeparator)));
+    });
+    return h('li', { key: suggestion.id, className: 'ci-suggestion ci-suggestion-idle' },
+      h('div', { className: 'ci-suggestion-head' },
+        h('span', { className: 'ci-suggestion-kind' }, text(report.idleStatus === 'partial' ? 'suggestionsIdlePartialTag' : 'suggestionsIdleTag')),
+        h('h4', { className: 'ci-suggestion-title' },
+          text('suggestionsIdleTitle', { mode: suggestion.modeLabel, idle: suggestion.idleCount }))),
+      h('p', { className: 'ci-suggestion-body' }, text('suggestionsIdleBody', {
+        available: suggestion.availableCount, percent: text('percent', { value: percent }),
+        sessions: suggestion.sessions, breakdown,
+      })),
+      h('div', { className: 'ci-suggestion-action-row' },
+        h('p', { className: 'ci-suggestion-action' }, action),
+        onOpenConfiguration === undefined ? null : h('button', {
+          type: 'button', className: 'ci-insights-button ci-suggestion-open',
+          onClick: () => { onOpenConfiguration(suggestion.modeKey); },
+        }, text('suggestionsOpenConfig', { mode: suggestion.modeLabel }))),
+      h('details', { className: 'ci-suggestion-items', open: true },
+        h('summary', null, text('suggestionsItemsTitle', { count: suggestion.idleCount })),
+        h('div', { className: 'ci-suggestion-groups' }, ...groups)));
+  };
+  return h('section', { className: 'ci-insights-panel ci-insights-suggestions', 'aria-label': text('suggestionsTitle') },
+    h('div', { className: 'ci-insights-panel-head ci-insights-panel-head-row' },
+      h('div', { className: 'ci-insights-panel-heading' },
+        h('h3', { className: 'ci-insights-panel-title' }, text('suggestionsTitle')),
+        h('p', { className: 'ci-insights-message' }, text('suggestionsHint'))),
+      h('div', { className: 'ci-suggestions-badges' },
+        h('span', { className: 'ci-tag ci-suggestions-count' }, text('suggestionsCount', { count: report.suggestions.length })),
+        h('span', { className: 'ci-tag ci-suggestions-advisory' }, text('suggestionsAdvisory')))),
+    showGate ? h('p', { className: 'ci-insights-note' }, gate) : null,
+    report.suggestions.length === 0
+      ? (report.idleStatus === 'insufficient' ? null : h('p', { className: 'ci-insights-message' },
+        text(report.idleStatus === 'partial' ? 'suggestionsEmptyPartial' : 'suggestionsEmpty')))
+      : h('ul', { className: 'ci-suggestions-list' }, ...report.suggestions.map(renderSuggestion)),
+    h('p', { className: 'ci-insights-note ci-suggestions-formula' },
+      text('suggestionsFormula', { min: INSIGHT_SUGGESTION_MIN_SESSIONS, modes: report.evaluatedModes })),
+    h('details', { className: 'ci-suggestions-rules' },
+      h('summary', null, text('suggestionsRulesTitle')),
+      h('div', { className: 'ci-suggestions-rules-body' },
+        h('p', null, text('suggestionsRuleInputs')),
+        h('ul', null,
+          h('li', null, text('suggestionsRuleIdle', { min: INSIGHT_SUGGESTION_MIN_SESSIONS })),
+          h('li', null, text('suggestionsRuleOrder', { max: INSIGHT_SUGGESTION_MAX_IDLE }))))));
 }
 
 export interface InsightsBackfillDialogProps {
@@ -934,6 +1010,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
   const rows = filterInsightRows(allRows, query);
   const summary = currentPayload === null ? null : insightSummary(currentPayload, activeMode);
   const trend = currentPayload === null ? null : insightTrend(currentPayload, activeMode, category);
+  const suggestionReport = currentPayload === null ? null : insightSuggestions(currentPayload, activeMode, locale);
   const selectedMode = currentPayload?.modes.find(item => insightsModeKey(item.presetId) === activeMode);
   const activeModeLabel = activeMode === ALL_MODES ? text('allModes')
     : selectedMode === undefined ? text('allModes') : insightModeLabel(locale, selectedMode);
@@ -989,6 +1066,7 @@ export function InsightsSection(props: InsightsSectionProps): React.ReactElement
           onStart: backfill, onCancel: closeBackfillDialog,
         }) : null,
         h(ModeChips, { key: 'modes', modes: currentPayload.modes, locale, selectedMode: activeMode, onSelect: (key: string) => { setMode(key); } }),
+        suggestionReport === null ? null : h(InsightsSuggestions, { key: 'suggestions', report: suggestionReport, locale, ...(props.onOpenConfiguration === undefined ? {} : { onOpenConfiguration: props.onOpenConfiguration }) }),
         h('section', { key: 'detail', className: 'ci-insights-panel' },
           h('div', { className: 'ci-insights-panel-head ci-insights-panel-head-row' },
             h('div', { className: 'ci-insights-panel-heading' },

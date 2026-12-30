@@ -579,6 +579,7 @@ function PresetPicker(props: {
           React.createElement('span', { className: 'ci-preset-mode-description' }, text.description ?? t('preset.noDescription'))) };
       }),
       ...(props.selectedId === null ? {} : { selectedId: props.selectedId }),
+      listClassName: 'ci-preset-picker-menu',
       onSelect: selectPreset,
     },
   );
@@ -737,17 +738,17 @@ export function PresetToolSection(props: PresetToolSectionProps): React.ReactEle
             { className: 'ci-preset-controls' },
             React.createElement('div', { className: 'ci-preset-context' },
               React.createElement('div', { className: 'ci-preset-context-heading' },
-                React.createElement('h2', null, t('preset.defaults')),
-                selectedText === undefined ? null : React.createElement(PresetPicker, {
-                  t,
-                  presets: state.payload.presets,
-                  selectedId: state.selectedId,
-                  selectedName: selectedText.name,
-                  open: pickerOpen,
-                  onOpenChange: setPickerOpen,
-                })),
+                React.createElement('h2', null, t('preset.defaults'))),
               React.createElement('p', { className: 'ci-settings-description' }, selectedText?.description ?? t('preset.intro'))),
             React.createElement('div', { className: 'ci-preset-toolbar' },
+               selectedText === undefined ? null : React.createElement(PresetPicker, {
+                 t,
+                 presets: state.payload.presets,
+                 selectedId: state.selectedId,
+                 selectedName: selectedText.name,
+                 open: pickerOpen,
+                 onOpenChange: setPickerOpen,
+               }),
                selected === undefined ? null : React.createElement(CategoryFilter<CapabilityKind>, {
                  label: t('preset.kindAria'), value: kind, onChange: setKind,
                  options: (['skills', 'cli', 'mcp', 'system'] as const).map((id) => ({ id, label: t(`tab.${id}`), ...(id === 'cli' ? {} : { count: counts[id] }) })),

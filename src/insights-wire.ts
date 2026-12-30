@@ -1,4 +1,4 @@
-import type { InsightDay, InsightInventory, InsightMode, InsightModeTotals, InsightUsage, InsightsPayload } from './insights-contract.js';
+import type { InsightDay, InsightInventory, InsightInventoryLists, InsightMode, InsightModeTotals, InsightUsage, InsightsPayload } from './insights-contract.js';
 import { DEFAULT_INSIGHTS_RANGE, isInsightsRange } from './insights-contract.js';
 
 function record(value: unknown): Record<string, unknown> {
@@ -41,11 +41,16 @@ function totals(value: unknown): InsightModeTotals {
   const row = record(value);
   return { skills: count(row.skills), mcp: count(row.mcp), tools: count(row.tools), cli: count(row.cli) };
 }
-function inventory(value: unknown): InsightInventory | null {
-  if (value === null) return null;
+function inventoryLists(value: unknown): InsightInventoryLists {
   const row = record(value);
   return { tools: strings(row.tools), mcp: strings(row.mcp), skills: strings(row.skills),
     cli: row.cli === null ? null : strings(row.cli) };
+}
+function inventory(value: unknown): InsightInventory | null {
+  if (value === null) return null;
+  const row = record(value);
+  const base = inventoryLists(row);
+  return row.enabled === undefined ? base : { ...base, enabled: inventoryLists(row.enabled) };
 }
 function mode(value: unknown): InsightMode {
   const row = record(value);

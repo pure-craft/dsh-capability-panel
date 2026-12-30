@@ -11,12 +11,21 @@ export interface InsightUsage {
   readonly removed: boolean;
 }
 
-export interface InsightInventory {
+export interface InsightInventoryLists {
   readonly tools: readonly string[];
   readonly mcp: readonly string[];
   readonly skills: readonly string[];
   /** null when CLI entries cannot be resolved for the mode. */
   readonly cli: readonly string[] | null;
+}
+
+export interface InsightInventory extends InsightInventoryLists {
+  /**
+   * Subset of configured capabilities currently enabled in the mode.
+   * Optional for compatibility with older hosts; when absent consumers assume
+   * the configured lists are enabled.
+   */
+  readonly enabled?: InsightInventoryLists;
 }
 
 export interface InsightModeTotals {

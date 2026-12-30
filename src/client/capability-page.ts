@@ -2,6 +2,7 @@ import * as React from 'react';
 import { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/client';
 import { InsightsSection } from './insights.js';
 import { PresetToolSection } from './preset-section.js';
+import { selectPreset } from './preset-store.js';
 import type { PresetToolSectionProps } from './preset-section.js';
 
 type PageTab = 'configuration' | 'usage';
@@ -42,6 +43,9 @@ export function CapabilityPage(props: PresetToolSectionProps): React.ReactElemen
       'aria-labelledby': tabs[1].id,
       className: 'ci-capability-content',
       hidden: tab !== 'usage',
-    }, visitedUsage ? h(InsightsSection, { ...props, initialScope: 'global' }) : null),
+    }, visitedUsage ? h(InsightsSection, {
+      ...props, initialScope: 'global',
+      onOpenConfiguration: (presetId: string) => { selectPreset(presetId); setTab('configuration'); },
+    }) : null),
   );
 }

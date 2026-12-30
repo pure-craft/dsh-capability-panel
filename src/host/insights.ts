@@ -5,13 +5,13 @@ import type {
 import { DEFAULT_INSIGHTS_RANGE, INSIGHT_CATEGORIES } from '../insights-contract.js';
 import type { PresetToolPayload } from '../preset-contract.js';
 import { applyInsights, createInsightsDefinition, initInsights,
-  INSIGHTS_STATE_VERSION, normalizeInsightsState, readableInsightsStateSchema, SHELL_TOOL_NAMES, UTC_DAY_MS } from './insights-fold.js';
+  INSIGHTS_STATE_VERSION, normalizeValidatedInsightsState, readableInsightsStateSchema, SHELL_TOOL_NAMES, UTC_DAY_MS } from './insights-fold.js';
 import type { InsightsEvent, InsightsHeader, InsightsState, ReadableInsightsState, UsageByKind } from './insights-fold.js';
 import { createInsightsStore } from './insights-store.js';
 import type { CliRegistrySource, RegisteredCli } from './cli-registry.js';
 import { redactDiagnostic } from './errors.js';
 
-interface SessionRecord { header: InsightsHeader }
+interface SessionRecord { header: InsightsHeader; live?: boolean }
 function headerIdentity(header: InsightsHeader): string { return JSON.stringify(header); }
 interface LiveSession { header: InsightsHeader; seq: number }
 interface ProjectionHandle {
@@ -19,6 +19,12 @@ interface ProjectionHandle {
   dispose(): void | Promise<void>;
 }
 type ProjectionRegistration = PromiseLike<ProjectionHandle> & (() => void | Promise<void>);
+interface StateEnv {
+  agents: { get(id: string): { session?: LiveSession } | undefined } | undefined;
+  persistence: Persistence | undefined;
+  registration: RegisteredProjection | undefined;
+  projectionError?: unknown;
+}
 interface Projections {
   register(definition: ReturnType<typeof createInsightsDefinition>): ProjectionRegistration;
 }
@@ -56,6 +62,9 @@ function latest(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : Math.max(a, b);
 }
 const BACKFILL_CONCURRENCY = 4;
+// Session stat and projection lookups are I/O-bound; bounded parallelism keeps
+// a cold insights read responsive without flooding the disk or event loop.
+const INSIGHTS_READ_CONCURRENCY = 16;
 const BACKFILL_READ_LENGTH = 100;
 function yieldToEventLoop(): Promise<void> {
   return new Promise(resolve => { setImmediate(resolve); });
@@ -142,12 +151,19 @@ function usageRows(values: Counter, removed: (name: string) => boolean): Insight
 }
 function inventoryFor(entry: PresetToolPayload['presets'][number] | undefined, cli: readonly string[] | null): InsightInventory | null {
   if (entry === undefined || entry.broken !== undefined) return null;
+  const toolNames = (rows: PresetToolPayload['presets'][number]['systemTools']): string[] => rows.map(tool => tool.name)
+    .filter(name => name !== 'skill' && !name.startsWith('mcp__') && !SHELL_TOOL_NAMES.has(name));
   return {
-    tools: entry.systemTools.map(tool => tool.name)
-      .filter(name => name !== 'skill' && !name.startsWith('mcp__') && !SHELL_TOOL_NAMES.has(name)),
+    tools: toolNames(entry.systemTools),
     mcp: entry.mcp.flatMap(server => server.tools.map(tool => tool.name)),
     skills: entry.skills.map(skill => skill.name),
     cli,
+    enabled: {
+      tools: toolNames(entry.systemTools.filter(tool => tool.enabled)),
+      mcp: entry.mcp.flatMap(server => server.enabled ? server.tools.filter(tool => tool.enabled).map(tool => tool.name) : []),
+      skills: entry.skills.filter(skill => skill.enabled).map(skill => skill.name),
+      cli,
+    },
   };
 }
 function cliInventory(globalCli: readonly RegisteredCli[] | undefined, presetId: string): readonly string[] | null {
@@ -198,6 +214,16 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
   }
   try { projections(); } catch { /* Optional services can still be mounting. */ }
 
+  function stateEnv(): StateEnv {
+    const agents = ctx.get('agents', false) as StateEnv['agents'];
+    const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
+    try {
+      return { agents, persistence, registration: projections() };
+    } catch (error) {
+      return { agents, persistence, registration: undefined, projectionError: error };
+    }
+  }
+
   async function source(query: InsightsQuery, signal?: AbortSignal) {
     const service = ctx.get('sessionQuery', false) as Query | undefined;
     if (service === undefined) throw new Error('Session history listing is unavailable');
@@ -208,7 +234,7 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
     return { records: records.filter(row => query.scope === 'global' || row.header.cwd === cwd), cwd };
   }
 
-  async function stateFor(header: InsightsHeader, warnings: string[], range: InsightsRange):
+  async function stateFor(header: InsightsHeader, warnings: string[], range: InsightsRange, env: StateEnv, listedLive?: boolean):
   Promise<{ state?: InsightsState; dated: boolean; complete: boolean }> {
     interface Candidate { state: InsightsState; dated: boolean; next: number; complete: boolean }
     let best: Candidate | undefined;
@@ -223,17 +249,21 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
       }
     }
 
-    const agents = ctx.get('agents', false) as { get(id: string): { session?: LiveSession } | undefined } | undefined;
-    const live = agents?.get(header.id)?.session;
+    const live = env.agents?.get(header.id)?.session;
+    // The session listing marks currently active sessions. A closed session's
+    // persistence file is immutable, so its stored revision cannot change;
+    // only active sessions (or callers without that metadata) need a stat.
+    const inactive = listedLive === false && live === undefined;
     try {
-      const registration = projections();
+      if (env.projectionError !== undefined) throw env.projectionError;
+      const registration = env.registration;
       if (registration !== undefined) {
         const ready = await registration.ready;
         if ('error' in ready) throw ready.error;
         if (registration === registered && live !== undefined && ready.handle !== undefined) {
           const readable = parsedState(ready.handle.stateOf(live));
           if (readable !== undefined) {
-            const normalized = normalizeInsightsState(readable);
+            const normalized = normalizeValidatedInsightsState(readable);
             if (normalized.dated) return { state: normalized.state, dated: true, complete: true };
             consider({ state: normalized.state, dated: false, next: live.seq, complete: true });
           }
@@ -243,29 +273,37 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
       warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`);
     }
 
-    const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
+    const persistence = env.persistence;
     const cell = cells.get(header.id);
     if (cell !== undefined) {
-      const stat = await persistence?.stat(header.id);
-      if (stat?.revision === cell.revision) {
+      if (inactive) {
         if (cell.complete) return { state: cell.state, dated: cell.dated, complete: true };
         consider({ state: cell.state, dated: cell.dated, next: cell.next, complete: false });
-      } else cells.delete(header.id);
+      } else {
+        const stat = await persistence?.stat(header.id);
+        if (stat?.revision === cell.revision) {
+          if (cell.complete) return { state: cell.state, dated: cell.dated, complete: true };
+          consider({ state: cell.state, dated: cell.dated, next: cell.next, complete: false });
+        } else cells.delete(header.id);
+      }
     }
 
     try {
       const stored = await store.get(header.id);
       if (stored?.header === headerIdentity(header)) {
-        const normalized = normalizeInsightsState(stored.state);
         if (stored.revision === undefined) {
           // Stores written before revision tracking exist only for fully
           // replayed sessions; treat them as complete to avoid re-indexing.
-          consider({ state: normalized.state, dated: normalized.dated, next: stored.next, complete: true });
+          consider({ state: stored.state, dated: stored.dated, next: stored.next, complete: true });
         } else if (stored.complete === true) {
-          const stat = await persistence?.stat(header.id);
-          consider({ state: normalized.state, dated: normalized.dated, next: stored.next, complete: stat?.revision === stored.revision });
+          if (inactive) {
+            consider({ state: stored.state, dated: stored.dated, next: stored.next, complete: true });
+          } else {
+            const stat = await persistence?.stat(header.id);
+            consider({ state: stored.state, dated: stored.dated, next: stored.next, complete: stat?.revision === stored.revision });
+          }
         } else {
-          consider({ state: normalized.state, dated: normalized.dated, next: stored.next, complete: false });
+          consider({ state: stored.state, dated: stored.dated, next: stored.next, complete: false });
         }
       }
     } catch (error) { warnings.push(`Session ${header.id}: ${redactDiagnostic(String(error))}`); }
@@ -313,13 +351,41 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
     let indexedSessions = 0;
     let complete = true;
     let cwd: string | null = null;
+    const env = stateEnv();
     try {
       const listing = await source(query);
       cwd = listing.cwd;
       knownSessions = listing.records.length;
-      for (const { header } of listing.records) {
+      interface ResolvedState {
+        index: number;
+        header: InsightsHeader;
+        result?: Awaited<ReturnType<typeof stateFor>>;
+        failure?: unknown;
+        warnings: string[];
+      }
+      const resolved: ResolvedState[] = [];
+      let nextRecord = 0;
+      const workers = Math.min(INSIGHTS_READ_CONCURRENCY, listing.records.length);
+      await Promise.all(Array.from({ length: workers }, async () => {
+        for (let index = nextRecord++; index < listing.records.length; index = nextRecord++) {
+          const record = listing.records[index]!;
+          const header = record.header;
+          const localWarnings: string[] = [];
+          try {
+            const result = await stateFor(header, localWarnings, range, env, record.live);
+            resolved.push({ index, header, result, warnings: localWarnings });
+          } catch (failure) {
+            resolved.push({ index, header, failure, warnings: localWarnings });
+          }
+        }
+      }));
+      resolved.sort((left, right) => left.index - right.index);
+      for (const entry of resolved) {
+        const { header } = entry;
         try {
-          const result = await stateFor(header, warnings, range);
+          if (entry.failure !== undefined) throw entry.failure;
+          warnings.push(...entry.warnings);
+          const result = entry.result!;
           const state = result.state;
           complete &&= result.complete && state !== undefined && !state.limited;
           if (state === undefined) continue;
@@ -439,7 +505,8 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
     const signal = job.abort.signal;
     const warnings = job.warnings;
     try {
-      const persistence = ctx.get('sessionPersistence', false) as Persistence | undefined;
+      const env = stateEnv();
+      const persistence = env.persistence;
       if (persistence === undefined) throw new Error('Bounded history reads are unavailable');
       const { records } = await source(query, signal);
       const cutoff = query.days === undefined
@@ -451,7 +518,7 @@ export function createInsightsController(ctx: InsightsContext, now = Date.now, c
         if (query.sessionKind === 'main' && (header.origin === 'subagent' || header.origin === 'side')) continue;
         if (cutoff !== null && header.createdAt !== undefined && header.createdAt < cutoff) continue;
         if (signal.aborted || disposed) { queue.push(header); continue; }
-        const existing = await stateFor(header, warnings, 'all');
+        const existing = await stateFor(header, warnings, 'all', env);
         if (existing.complete && existing.state !== undefined && existing.dated) { job.skipped++; continue; }
         queue.push(header);
       }

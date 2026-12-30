@@ -52,6 +52,9 @@ describe('standalone settings layout', () => {
     expect(PANEL_CSS).toContain('@container ci-cli-results (width>=560px){.ci-cli-list{grid-template-columns:repeat(2,minmax(0,1fr))}}');
     expect(PANEL_CSS).toContain('@container ci-cli-results (width>=900px){.ci-cli-list{grid-template-columns:repeat(3,minmax(0,1fr))}}');
     expect(PANEL_CSS).toContain('.ci-category-filter{display:flex;align-items:center;flex-wrap:wrap');
+    expect(PANEL_CSS).toContain('.ci-preset-toolbar>.ci-menu-anchor{flex:none;max-width:100%}');
+    expect(PANEL_CSS).toContain('.ci-preset-picker-menu{width:min(380px,calc(100vw - 24px))');
+    expect(PANEL_CSS).toContain('.ci-preset-mode-item{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:100%');
     expect(PANEL_CSS).toContain('.ci-preset-toolbar>.ci-search{flex:0 1 320px');
     expect(PANEL_CSS).toContain('.ci-preset-toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-start');
     expect(PANEL_CSS).toContain('@container ci-preset (width<680px){.ci-preset-toolbar>.ci-search{flex:1 1 100%}}');

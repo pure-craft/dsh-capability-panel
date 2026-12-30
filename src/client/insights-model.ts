@@ -235,6 +235,133 @@ export function insightSummary(payload: InsightsPayload, modeKey: string = ALL_M
   return { calls, used: used.size, removed: removed.size, modes: modes.length, sessions };
 }
 
+export const INSIGHT_SUGGESTION_MIN_SESSIONS = 5;
+export const INSIGHT_SUGGESTION_MAX_IDLE = 3;
+
+const SUGGESTION_CATEGORIES = ['skills', 'mcp', 'tools'] as const;
+
+export interface InsightIdleItem {
+  readonly category: InsightCategory;
+  readonly name: string;
+}
+
+export interface InsightIdleSuggestion {
+  readonly id: string;
+  readonly kind: 'idle';
+  readonly modeKey: string;
+  readonly modeLabel: string;
+  readonly sessions: number;
+  readonly idleCount: number;
+  /** Enabled configured capabilities evaluated for this mode (Skills + MCP + tools). */
+  readonly availableCount: number;
+  readonly idleByCategory: Readonly<Record<InsightCategory, number>>;
+  /** Every idle capability, ordered by category then name; the UI renders the full list. */
+  readonly items: readonly InsightIdleItem[];
+}
+
+export interface InsightSuggestionReport {
+  readonly suggestions: readonly InsightIdleSuggestion[];
+  /**
+   * `ok`: full coverage; `partial`: evaluated from observed sessions while
+   * coverage is incomplete; `insufficient`: no mode met the sample/inventory
+   * gate, so idle-capability evaluation was skipped.
+   */
+  readonly idleStatus: 'ok' | 'partial' | 'insufficient';
+  readonly coverage: {
+    readonly complete: boolean;
+    readonly indexedSessions: number;
+    readonly knownSessions: number;
+  };
+  readonly evaluatedModes: number;
+  readonly idleCount: number;
+}
+
+function compareIdleSuggestions(a: InsightIdleSuggestion, b: InsightIdleSuggestion): number {
+  if (a.idleCount !== b.idleCount) return b.idleCount - a.idleCount;
+  const ratioA = a.idleCount / a.availableCount;
+  const ratioB = b.idleCount / b.availableCount;
+  if (ratioA !== ratioB) return ratioB - ratioA;
+  if (a.sessions !== b.sessions) return b.sessions - a.sessions;
+  return a.modeKey.localeCompare(b.modeKey);
+}
+
+/**
+ * Transparent, deterministic, advisory-only recommendation over the observed
+ * insights payload. No hidden model or cost estimation:
+ *   1. Consider only capabilities currently enabled in a mode's preset
+ *      inventory (Skills, MCP tools, system tools; CLI has no preset toggle
+ *      and is left out).
+ *   2. A mode is eligible when it is available, has a known inventory, and has
+ *      at least INSIGHT_SUGGESTION_MIN_SESSIONS observed sessions. Incomplete
+ *      coverage does not block the sample-based estimate; it is marked
+ *      `partial` and wording stays "observed sessions", never global zero.
+ *   3. A capability is idle when its observed call count in the selected range
+ *      is 0. The result keeps the full item list, not a sample.
+ *   4. Sort modes by idle count desc → idle ratio desc → observed sessions desc
+ *      → mode key asc; show at most INSIGHT_SUGGESTION_MAX_IDLE modes.
+ * Suggestions never modify presets or switches.
+ */
+export function insightSuggestions(payload: InsightsPayload, modeKey: string = ALL_MODES, locale: string = 'zh-CN'): InsightSuggestionReport {
+  const complete = payload.coverage.complete && !payload.coverage.unknown;
+  const selectedModes = modeKey === ALL_MODES
+    ? payload.modes
+    : payload.modes.filter(mode => insightsModeKey(mode.presetId) === modeKey);
+  const eligibleModes = selectedModes.filter(mode =>
+    mode.available && mode.inventory !== null && mode.sessions >= INSIGHT_SUGGESTION_MIN_SESSIONS);
+  const idleStatus: InsightSuggestionReport['idleStatus'] = eligibleModes.length === 0 ? 'insufficient'
+    : complete ? 'ok' : 'partial';
+
+  const idleCandidates: InsightIdleSuggestion[] = [];
+  let totalIdle = 0;
+  if (idleStatus !== 'insufficient') {
+    for (const mode of eligibleModes) {
+      const inventory = mode.inventory!;
+      // Older hosts do not send `enabled`; assume configured lists are enabled.
+      const enabled = inventory.enabled ?? inventory;
+      const idleByCategory: Record<InsightCategory, number> = { skills: 0, mcp: 0, tools: 0, cli: 0 };
+      const items: InsightIdleItem[] = [];
+      let availableCount = 0;
+      for (const category of SUGGESTION_CATEGORIES) {
+        const names: readonly string[] = enabled[category];
+        const unique = [...new Set(names)];
+        availableCount += unique.length;
+        const used = new Set(mode.usage[category].filter(entry => entry.count > 0).map(entry => entry.name));
+        for (const name of unique) {
+          if (used.has(name)) continue;
+          idleByCategory[category] += 1;
+          items.push({ category, name });
+        }
+      }
+      const idleCount = items.length;
+      if (idleCount === 0) continue;
+      totalIdle += idleCount;
+      items.sort((a, b) => INSIGHT_CATEGORIES.indexOf(a.category) - INSIGHT_CATEGORIES.indexOf(b.category)
+        || a.name.localeCompare(b.name));
+      idleCandidates.push({
+        id: `idle:${insightsModeKey(mode.presetId)}`,
+        kind: 'idle',
+        modeKey: insightsModeKey(mode.presetId),
+        modeLabel: insightModeLabel(locale, mode),
+        sessions: mode.sessions,
+        idleCount,
+        availableCount,
+        idleByCategory,
+        items,
+      });
+    }
+  }
+  idleCandidates.sort(compareIdleSuggestions);
+  return {
+    suggestions: idleCandidates.slice(0, INSIGHT_SUGGESTION_MAX_IDLE),
+    idleStatus,
+    coverage: {
+      complete, indexedSessions: payload.coverage.indexedSessions, knownSessions: payload.coverage.knownSessions,
+    },
+    evaluatedModes: idleStatus === 'insufficient' ? 0 : eligibleModes.length,
+    idleCount: totalIdle,
+  };
+}
+
 export function insightsUrl(sessionId: string | undefined, scope: 'workspace' | 'global', range: InsightsRange = DEFAULT_INSIGHTS_RANGE): string {
   const params = new URLSearchParams({ scope });
   if (sessionId !== undefined) params.set('session', sessionId);

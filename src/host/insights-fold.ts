@@ -70,30 +70,44 @@ export function initInsights(header: InsightsHeader, inherited: number): Insight
  * no per-call mode information, so their counts are attributed to the last
  * stored preset; v1 has no dated buckets and is reported as undated.
  */
-export function normalizeInsightsState(input: ReadableInsightsState): NormalizedInsightsState {
-  const current = insightsStateSchema.safeParse(input);
-  if (current.success) return { state: current.data, dated: true };
-  const key = insightsModeKey(input.presetId);
-  const v2 = insightsStateV2Schema.safeParse(input);
-  if (v2.success) {
-    const legacy = v2.data;
-    const mode = { tools: legacy.tools, skills: legacy.skills, cli: {} };
-    const daily: InsightsState['daily'] = {};
-    for (const [day, bucket] of Object.entries(legacy.daily)) {
-      daily[day] = { modes: { [key]: { tools: bucket.tools, skills: bucket.skills, cli: {} } } };
-    }
-    return { dated: true, state: {
-      inherited: legacy.inherited, presetId: legacy.presetId, tools: legacy.tools, skills: legacy.skills, cli: {},
-      modes: { [key]: mode }, pending: legacy.pending, limited: legacy.limited, daily,
-      droppedThroughDay: legacy.droppedThroughDay, undated: legacy.undated,
-    } };
+function upgradeV2State(legacy: InsightsStateV2): NormalizedInsightsState {
+  const key = insightsModeKey(legacy.presetId);
+  const mode = { tools: legacy.tools, skills: legacy.skills, cli: {} };
+  const daily: InsightsState['daily'] = {};
+  for (const [day, bucket] of Object.entries(legacy.daily)) {
+    daily[day] = { modes: { [key]: { tools: bucket.tools, skills: bucket.skills, cli: {} } } };
   }
-  const v1 = legacyInsightsStateSchema.parse(input);
+  return { dated: true, state: {
+    inherited: legacy.inherited, presetId: legacy.presetId, tools: legacy.tools, skills: legacy.skills, cli: {},
+    modes: { [key]: mode }, pending: legacy.pending, limited: legacy.limited, daily,
+    droppedThroughDay: legacy.droppedThroughDay, undated: legacy.undated,
+  } };
+}
+function upgradeV1State(v1: ReadableInsightsState & { tools: UsageByKind['tools'] }): NormalizedInsightsState {
+  const key = insightsModeKey(v1.presetId);
   return { dated: false, state: {
     inherited: v1.inherited, presetId: v1.presetId, tools: v1.tools, skills: v1.skills, cli: {},
     modes: { [key]: { tools: v1.tools, skills: v1.skills, cli: {} } }, pending: v1.pending, limited: v1.limited,
     daily: {}, droppedThroughDay: null, undated: false,
   } };
+}
+/**
+ * Normalize a state that has already been validated against
+ * `readableInsightsStateSchema` (stored checkpoints and live projections),
+ * without paying for a second deep schema pass on every read.
+ */
+export function normalizeValidatedInsightsState(input: ReadableInsightsState): NormalizedInsightsState {
+  if ('modes' in input) return { state: input, dated: true };
+  if ('daily' in input) return upgradeV2State(input);
+  return upgradeV1State(input);
+}
+export function normalizeInsightsState(input: ReadableInsightsState): NormalizedInsightsState {
+  const current = insightsStateSchema.safeParse(input);
+  if (current.success) return { state: current.data, dated: true };
+  const v2 = insightsStateV2Schema.safeParse(input);
+  if (v2.success) return upgradeV2State(v2.data);
+  const v1 = legacyInsightsStateSchema.parse(input);
+  return upgradeV1State(v1);
 }
 
 function bookUsage(usage: UsageByKind['tools'], name: string, time: number | null): UsageByKind['tools'] {

@@ -32,6 +32,12 @@ describe('insights wire', () => {
     const withCli = valid();
     withCli.modes[0]!.inventory = { tools: [], mcp: [], skills: [], cli: ['git'] } as never;
     expect(parseInsightsPayload(withCli).modes[0]?.inventory?.cli).toEqual(['git']);
+    const withEnabled = valid();
+    withEnabled.modes[0]!.inventory = {
+      tools: ['read', 'disabled'], mcp: [], skills: ['skill'], cli: null,
+      enabled: { tools: ['read'], mcp: [], skills: [], cli: null },
+    } as never;
+    expect(parseInsightsPayload(withEnabled).modes[0]?.inventory?.enabled).toEqual({ tools: ['read'], mcp: [], skills: [], cli: null });
     const noInventory = valid();
     noInventory.modes[0]!.inventory = null as never;
     expect(parseInsightsPayload(noInventory).modes[0]?.inventory).toBeNull();
@@ -61,6 +67,8 @@ describe('insights wire', () => {
     { ...valid(), modes: [{ ...valid().modes[0], inventory: 1 }] },
     { ...valid(), modes: [{ ...valid().modes[0], inventory: { tools: [1], mcp: [], skills: [], cli: null } }] },
     { ...valid(), modes: [{ ...valid().modes[0], inventory: { tools: [''], mcp: [], skills: [], cli: null } }] },
+    { ...valid(), modes: [{ ...valid().modes[0], inventory: { tools: [], mcp: [], skills: [], cli: null, enabled: 1 } }] },
+    { ...valid(), modes: [{ ...valid().modes[0], inventory: { tools: [], mcp: [], skills: [], cli: null, enabled: { tools: [1], mcp: [], skills: [], cli: null } } }] },
     { ...valid(), days: {} }, { ...valid(), days: [null] }, { ...valid(), days: [{ day: -1, modes: {} }] },
     { ...valid(), days: [{ day: 1, modes: null }] }, { ...valid(), days: [{ day: 1, modes: { '': { skills: 0 } } }] },
     { ...valid(), warnings: [1] },

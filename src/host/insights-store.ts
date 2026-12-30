@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { INSIGHTS_STATE_VERSION, readableInsightsStateSchema } from './insights-fold.js';
+import { INSIGHTS_STATE_VERSION, normalizeValidatedInsightsState, readableInsightsStateSchema } from './insights-fold.js';
+import type { InsightsState } from './insights-fold.js';
 import { domainFacility } from './domain.js';
 import type { InsightsContext } from './insights.js';
 // Keep v1/v2 records readable as checkpoints, never as dated data. New writes
@@ -14,6 +15,10 @@ const storedSchema = z.object({
   complete: z.boolean().optional(),
 });
 export type StoredInsights = z.infer<typeof storedSchema>;
+export interface LoadedInsights extends Omit<StoredInsights, 'state'> {
+  state: InsightsState;
+  dated: boolean;
+}
 
 /** Matches `defineDomain({ name, version, layout, invalidRecords, tables })`. */
 export const insightsDomainSpec = {
@@ -26,6 +31,10 @@ export const insightsDomainSpec = {
 
 export function createInsightsStore(ctx: InsightsContext) {
   let opening: ReturnType<NonNullable<ReturnType<typeof domainFacility>>['open']> | undefined;
+  // Parsed records are immutable until this store writes them again; caching
+  // avoids re-validating and re-upgrading hundreds of large checkpoints on
+  // every insights read.
+  const cache = new Map<string, LoadedInsights | undefined>();
   const open = () => {
     const facility = domainFacility(ctx);
     if (facility === undefined) return Promise.resolve(undefined);
@@ -33,13 +42,19 @@ export function createInsightsStore(ctx: InsightsContext) {
     return opening;
   };
   return {
-    async get(id: string): Promise<StoredInsights | undefined> {
+    async get(id: string): Promise<LoadedInsights | undefined> {
+      if (cache.has(id)) return cache.get(id);
       const domain = await open();
       if (domain === undefined) return undefined;
       const parsed = storedSchema.safeParse(domain.table('sessions').get(id));
-      return parsed.success ? parsed.data : undefined;
+      const loaded = parsed.success
+        ? { ...parsed.data, ...normalizeValidatedInsightsState(parsed.data.state) }
+        : undefined;
+      cache.set(id, loaded);
+      return loaded;
     },
     async put(id: string, value: StoredInsights): Promise<void> {
+      cache.delete(id);
       const domain = await open();
       if (domain === undefined) return;
       await domain.table('sessions').put(id, value);
